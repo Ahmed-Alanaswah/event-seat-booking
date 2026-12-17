@@ -1,0 +1,36 @@
+{
+  "name": "event-seat-booking",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/contracts",
+    "apps/server",
+    "apps/web",
+    "tests"
+  ],
+  "scripts": {
+    "build": "npm run build -w @seat-booking/contracts && npm run build -w @seat-booking/server && npm run build -w @seat-booking/web",
+    "typecheck": "npm run build -w @seat-booking/contracts && npm run typecheck -w @seat-booking/server && npm run typecheck -w @seat-booking/web && npm run typecheck -w @seat-booking/tests",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test:unit && npm run test:foundation",
+    "test:unit": "npm run build -w @seat-booking/contracts && npm run test:unit -w @seat-booking/tests",
+    "test:foundation": "npm run build -w @seat-booking/contracts && npm run test:foundation -w @seat-booking/tests"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@next/eslint-plugin-next": "^16.5.3",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}
