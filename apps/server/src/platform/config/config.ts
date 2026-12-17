@@ -1,0 +1,47 @@
+import { z } from 'zod';
+
+const port = z.coerce.number().int().min(1).max(65535);
+const postgresUrl = z.url({ protocol: /^postgres(ql)?$/ });
+
+export const migrateConfigSchema = z.object({
+  DATABASE_URL: postgresUrl,
+});
+
+export const workerConfigSchema = z.object({
+  DATABASE_URL: postgresUrl,
+  DATABASE_POOL_SIZE: z.coerce.number().int().min(1).default(5),
+  INSTANCE_ID: z.string().min(1),
+  /** Touched after every successful loop. The container health check reads its age. */
+  WORKER_HEARTBEAT_FILE: z.string().min(1),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(250),
+});
+
+export const apiConfigSchema = z.object({
+  PORT: port.default(3000),
+  DATABASE_URL: postgresUrl,
+  DATABASE_POOL_SIZE: z.coerce.number().int().min(1).default(20),
+  REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+  INSTANCE_ID: z.string().min(1),
+  CORS_ORIGIN: z.url(),
+});
+
+/** Reads and validates the environment, so a bad value stops the process at startup. */
+export function loadConfig<Schema extends z.ZodType>(
+  schema: Schema,
+  env: NodeJS.ProcessEnv = process.env,
+): z.output<Schema> {
+  const result = schema.safeParse(env);
+  if (!result.success) {
+    // Names and reasons only: values may contain credentials.
+    throw new Error(`Invalid environment:\n${z.prettifyError(result.error)}`);
+  }
+  return result.data;
+}
+
+export class WorkerConfig {
+  constructor(readonly values: z.output<typeof workerConfigSchema>) {}
+}
+
+export class ApiConfig {
+  constructor(readonly values: z.output<typeof apiConfigSchema>) {}
+}
