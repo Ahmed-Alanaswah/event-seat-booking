@@ -1,0 +1,147 @@
+name: event-seat-booking
+
+# Credentials here are for local development only. Every port is bound to this computer.
+
+x-server: &server
+  image: event-seat-booking-server
+  build:
+    context: .
+    dockerfile: apps/server/Dockerfile
+  init: true
+
+x-api: &api
+  <<: *server
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+  healthcheck:
+    test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/health | grep -q ''"database":"up"''']
+    interval: 5s
+    timeout: 3s
+    retries: 5
+    start_period: 20s
+    start_interval: 1s
+
+x-api-environment: &api-environment
+  PORT: 3000
+  DATABASE_URL: &database-url postgres://booking:booking@postgres:5432/booking
+  REDIS_URL: redis://redis:6379
+  CORS_ORIGIN: http://localhost:3000
+
+x-worker: &worker
+  <<: *server
+  command: ['node', '--enable-source-maps', 'dist/main.worker.js']
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+  restart: unless-stopped
+  # Time to finish the current transaction after SIGTERM.
+  stop_grace_period: 15s
+  healthcheck:
+    test: ['CMD', 'sh', 'worker-health.sh']
+    interval: 5s
+    timeout: 3s
+    retries: 3
+    start_period: 20s
+    start_interval: 1s
+
+x-worker-environment: &worker-environment
+  DATABASE_URL: *database-url
+  WORKER_HEARTBEAT_FILE: /tmp/heartbeat
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: booking
+      POSTGRES_PASSWORD: booking
+      POSTGRES_DB: booking
+    ports: ['127.0.0.1:55432:5432']
+    volumes: ['postgres-data:/var/lib/postgresql']
+    healthcheck:
+      # Over TCP: the first-start setup server listens only on a socket, so it does not count.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U booking -d booking']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+      start_interval: 1s
+
+  redis:
+    image: redis:8-alpine
+    # Append-only persistence keeps rate-limit windows across a restart.
+    command: ['redis-server', '--appendonly', 'yes']
+    ports: ['127.0.0.1:56379:6379']
+    volumes: ['redis-data:/data']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+      start_interval: 1s
+
+  # Runs once: applies migrations, adds the seed event, exits.
+  migrate:
+    <<: *server
+    command: ['node', '--enable-source-maps', 'dist/main.migrate.js']
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api-1:
+    <<: *api
+    environment: { <<: *api-environment, INSTANCE_ID: api-1 }
+    ports: ['127.0.0.1:8081:3000']
+
+  api-2:
+    <<: *api
+    environment: { <<: *api-environment, INSTANCE_ID: api-2 }
+    ports: ['127.0.0.1:8082:3000']
+
+  worker-1:
+    <<: *worker
+    environment: { <<: *worker-environment, INSTANCE_ID: worker-1 }
+
+  worker-2:
+    <<: *worker
+    environment: { <<: *worker-environment, INSTANCE_ID: worker-2 }
+
+  nginx:
+    image: nginx:stable-alpine
+    volumes: ['./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro']
+    ports: ['127.0.0.1:8080:8080']
+    depends_on:
+      api-1: { condition: service_healthy }
+      api-2: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO /dev/null http://127.0.0.1:8080/health']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+
+  web:
+    image: event-seat-booking-web
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    init: true
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      nginx: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO /dev/null http://127.0.0.1:3000/']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+volumes:
+  postgres-data:
+  redis-data:

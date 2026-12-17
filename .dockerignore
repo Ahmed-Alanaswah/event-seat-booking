@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+.git
+.ai-session-raw
+.claude
+.codex
+.env
+.env.*
+docs
+tests
+!tests/package.json
+*.md
