@@ -25,3 +25,19 @@ original transcript to `.ai-session-raw/claude/`. Codex does the same through
 - When an AI mistake is found and its correction verified, add it to
   `docs/ai-sessions/AI_FINDINGS.md` with its evidence. Never invent findings, transcripts or
   test results.
+
+## Working rules for all phases
+
+- Work on one phase at a time and stop for approval at its end.
+- Priorities, in order: correct behaviour, tests, professional UI and UX, assessment delivery.
+- Do not write educational or learning notes (`docs/learning/`), in any language. Existing
+  notes, if any, stay local and are not extended. Reports do not need an educational section.
+- Keep the mandatory documents up to date: `README.md`, `DESIGN.md` (at most 2 pages),
+  `docs/architecture/`, the session index and `docs/ai-sessions/AI_FINDINGS.md`.
+- Keep code readable and well structured. Comment only what the code cannot say itself.
+- Follow `docs/architecture/coordination.md` in any code that changes seats, holds or the
+  waitlist. Change that document first if the strategy has to change.
+- Migrations are SQL files in `apps/server/migrations`. Add new ones; never edit an applied one.
+- Commit locally in meaningful steps after checking the staged files for private material. Never
+  push, publish or rewrite history without explicit approval.
+- Report only checks that were actually run, with their real results.
