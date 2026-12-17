@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/archive-session.mjs codex", "timeout": 30 }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/archive-session.mjs codex", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

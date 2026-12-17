@@ -1,0 +1,25 @@
+# Assessment brief. Private unless publication is explicitly authorized.
+TASK.md
+
+# Private, unredacted AI session transcripts. Never commit these.
+.ai-session-raw/
+
+# Personal tool settings
+.claude/settings.local.json
+.claude/launch.json
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies, build output and caches
+node_modules/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.log
