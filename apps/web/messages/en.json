@@ -1,0 +1,37 @@
+{
+  "app": {
+    "title": "Summer Concert: choose your seats",
+    "description": "Hold seats for 10 minutes, confirm your booking or join the waitlist.",
+    "brand": "Open-air Night",
+    "skipToMap": "Skip to the seat map"
+  },
+  "preferences": {
+    "language": "Language",
+    "theme": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "event": {
+    "name": "Summer Concert"
+  },
+  "map": {
+    "heading": "Seat map",
+    "stage": "Stage",
+    "section": "Section {code}",
+    "preparing": "Seats appear here when booking opens."
+  },
+  "seatState": {
+    "legend": "Seat status",
+    "free": "Available",
+    "selected": "Selected",
+    "held": "Held",
+    "booked": "Booked",
+    "mine": "Yours"
+  },
+  "booking": {
+    "heading": "Your selection",
+    "emptyTitle": "No seats selected",
+    "emptyBody": "Choose up to {max, plural, one {# seat} other {# seats}}. We hold them for 10 minutes while you decide."
+  }
+}

@@ -1,0 +1,104 @@
+@import 'tailwindcss';
+
+/*
+ * "Open-air Night" design tokens.
+ *
+ * Calm neutral surfaces, ink text and one confident blue. Gold means "yours": your hold, your
+ * offer, your booking. It is never decoration.
+ *
+ * light-dark() picks the value for the current color-scheme, which <html data-theme> controls.
+ */
+:root {
+  color-scheme: light dark;
+
+  --canvas: light-dark(#f6f7f9, #0d1420);
+  --surface: light-dark(#ffffff, #151f2e);
+  --surface-sunken: light-dark(#eceff4, #0a101a);
+  --line: light-dark(#d5dbe5, #2a3649);
+  --ink: light-dark(#111a2b, #eef2f8);
+  --ink-muted: light-dark(#55617a, #9aa7bd);
+
+  --primary: light-dark(#1f4fd8, #7ea2ff);
+  --on-primary: light-dark(#ffffff, #0d1420);
+  --mine: light-dark(#f2a900, #ffc23d);
+  --mine-line: light-dark(#946300, #ffc23d);
+  --on-mine: #111a2b;
+  --success: light-dark(#16794c, #4cc38a);
+  --danger: light-dark(#c4302b, #ff7a73);
+
+  --seat-free: var(--surface);
+  --seat-free-line: var(--primary);
+  --seat-held: light-dark(#e3e7ee, #232e40);
+  --seat-held-line: light-dark(#7a869c, #74829a);
+  --seat-booked: light-dark(#4a566c, #647189);
+  --on-seat-booked: #ffffff;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--surface-sunken);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--ink-muted);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-mine: var(--mine);
+  --color-mine-line: var(--mine-line);
+  --color-on-mine: var(--on-mine);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-seat-free: var(--seat-free);
+  --color-seat-free-line: var(--seat-free-line);
+  --color-seat-held: var(--seat-held);
+  --color-seat-held-line: var(--seat-held-line);
+  --color-seat-booked: var(--seat-booked);
+  --color-on-seat-booked: var(--on-seat-booked);
+
+  --font-display: 'Readex Pro Variable', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+
+  --radius-seat: 6px;
+  --radius-control: 10px;
+  --radius-panel: 16px;
+
+  --shadow-floating: 0 8px 24px rgb(13 20 32 / 0.16);
+}
+
+@layer base {
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Held seats are hatched, so they differ from booked seats by more than color. */
+@utility seat-hatch {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--seat-held-line) 45%, transparent) 3px 5px
+  );
+}
