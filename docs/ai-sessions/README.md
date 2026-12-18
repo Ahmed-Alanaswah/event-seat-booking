@@ -11,7 +11,7 @@
 
 | Session | Tool | Phase | Published copy |
 |---------|------|-------|----------------|
-| `c31070a3-c7e3-4e42-b395-96581c605c72` | Claude Code | Recording setup, Phases 1 and 2 | Not yet |
+| `c31070a3-c7e3-4e42-b395-96581c605c72` | Claude Code | Recording setup, Phases 1 to 3 | Not yet |
 | `c44f2630-3b17-48ba-9ae5-c5801b8ca4b8` | Claude Code (headless) | Recording setup: live hook check, ended with "Not logged in" | Not yet |
 
 ## How recording works

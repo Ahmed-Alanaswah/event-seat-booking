@@ -78,3 +78,11 @@ Session for all entries so far: Claude Code, `c31070a3-c7e3-4e42-b395-96581c605c
 - **Lint (phase 2).** ESLint reported an invisible byte-order mark inside a pattern in
   `.claude/hooks/archive-session.mjs`. The script works as intended and was left unchanged, because
   the recorder must be preserved. `.claude/` is excluded from linting.
+- **Test code, first run (phase 3).** Two type errors in tests written by the AI: a destructuring
+  that TypeScript could not prove safe (`tsc` failed), and `expect.any()` matchers that return
+  `any` (ESLint failed with `no-unsafe-assignment`). The tests themselves passed. Fixed in the
+  tests; no lint rule was relaxed.
+- **Browser check of an Arabic id (phase 3).** The first "lookalike" user name the AI chose, the
+  Arabic name's bytes read as Latin-1, contained U+0085, a control character, so the client
+  correctly refused it before sending. Repeated with an Arabic name whose lookalike has no control
+  characters: the two names stayed separate users.

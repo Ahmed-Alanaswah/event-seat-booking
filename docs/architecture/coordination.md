@@ -114,7 +114,9 @@ bottleneck, and the next step would be finer lock groups such as blocks of rows.
   locking statement itself does not work: measured on PostgreSQL 18, after an 800 ms wait that
   value was already 814 ms old.
 - Each decision reads the clock once and uses that value for both the comparison and
-  `ended_at`. The database rejects a confirm or cancel recorded at or after `expires_at`, and an
+  `ended_at`. Confirm, cancel and expiry share one statement for this, `endHold` in
+  `apps/server/src/modules/holds/hold-queries.ts`: confirm and cancel need `clock < expires_at`,
+  expiry needs `clock >= expires_at`. The database rejects a confirm or cancel recorded at or after `expires_at`, and an
   expiry recorded before it.
 - The expiry scan may use `now()`. It takes no locks, can only be late and never early, and
   unlike `clock_timestamp()` it can use the index.
@@ -137,7 +139,17 @@ any transaction opens**. Transaction retries happen inside that step and never r
 
 - The limiter script ignores an attempt id it has already recorded. This matters because the
   Redis client resends a command when its connection drops before the reply arrives.
-- Redis commands have a 250 ms timeout. If Redis does not answer, creating a hold returns 503.
+- Redis commands have a 250 ms timeout. If Redis does not answer, the limit cannot be checked
+  across instances, so it fails closed: a new hold request gets 503 `SERVICE_UNAVAILABLE`. A
+  keyed request is treated as in the "Over the limit" column, except that the answer is 503
+  instead of 429: an exact repeat is still replayed, because it changes nothing.
+- Stored under a key: every response the work produced (200, 201, 400, 404, 409). Not stored: 429
+  and 503 (never admitted), 422 (it belongs to another request) and 5xx (nothing was committed).
+  A stored 4xx keeps only the key row: the work runs inside a savepoint that is rolled back first.
+- The key, the business change and the stored response commit in one transaction. A crash before
+  the commit leaves none of them, so a retry runs the request afresh; a crash after it leaves all
+  three, so a retry replays.
+- Keys last 24 hours. A claim takes over a row older than that in the same statement.
 - Only `POST /events/:id/holds` is limited.
 
 ## Enforced by the database
