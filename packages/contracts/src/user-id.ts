@@ -6,13 +6,23 @@
  * fetch() sends unchanged. ASCII names are sent as they are, and `curl -H 'X-User-Id: ليلى'`
  * from a UTF-8 terminal produces the same bytes, so ordinary clients need no special handling.
  *
- * Two different names can never collide: UTF-8 is a one-to-one encoding, there is no escape
- * character to misread, and malformed bytes are rejected rather than replaced.
+ * Identity policy, the same for the browser and for any other client:
+ *
+ * - The id is exactly the decoded text. HTTP itself drops spaces and tabs around a header value,
+ *   and `parseUserId` drops the same two characters, so a client sees what the server sees.
+ * - Nothing else is changed: no Unicode normalization, no case folding, no other trimming. Two
+ *   different code point sequences are two different users, even when they look the same
+ *   (é as one code point, or as e plus a combining accent).
+ * - Refused rather than changed: empty, malformed UTF-8, control characters, any other Unicode
+ *   whitespace at either end, and more than 50 code points.
+ *
+ * Two different ids can therefore never collide: UTF-8 is a one-to-one encoding, there is no
+ * escape character to misread, and nothing is rewritten after decoding.
  */
 export const USER_ID_HEADER = 'X-User-Id';
 export const MAX_USER_ID_LENGTH = 50;
 
-export type UserIdProblem = 'empty' | 'too_long' | 'invalid_characters';
+export type UserIdProblem = 'empty' | 'too_long' | 'invalid_characters' | 'surrounding_whitespace';
 
 export class InvalidUserIdError extends Error {
   constructor(readonly problem: UserIdProblem) {
@@ -21,24 +31,30 @@ export class InvalidUserIdError extends Error {
         empty: `${USER_ID_HEADER} is required`,
         too_long: `${USER_ID_HEADER} must be at most ${MAX_USER_ID_LENGTH} characters`,
         invalid_characters: `${USER_ID_HEADER} must be valid UTF-8 without control characters`,
+        surrounding_whitespace: `${USER_ID_HEADER} must not start or end with whitespace`,
       }[problem],
     );
     this.name = 'InvalidUserIdError';
   }
 }
 
-/** Leading and trailing spaces are dropped, as HTTP itself does with header values. */
+/** The optional whitespace (OWS) that HTTP removes around every header value: space and tab. */
+const HTTP_OWS = /^[ \t]+|[ \t]+$/g;
+
 export function parseUserId(raw: string): string {
-  const userId = raw.trim();
+  const userId = raw.replace(HTTP_OWS, '');
   if (userId === '') throw new InvalidUserIdError('empty');
   if (/\p{Cc}|\p{Cs}/u.test(userId)) throw new InvalidUserIdError('invalid_characters');
+  if (/^\p{White_Space}|\p{White_Space}$/u.test(userId)) {
+    throw new InvalidUserIdError('surrounding_whitespace');
+  }
   if ([...userId].length > MAX_USER_ID_LENGTH) throw new InvalidUserIdError('too_long');
   return userId;
 }
 
-/** For clients. Unicode-normalizes first, so the same typed name always gives the same id. */
+/** For clients. Sends the name's own code points, unchanged: see the policy above. */
 export function encodeUserIdHeader(name: string): string {
-  const bytes = new TextEncoder().encode(parseUserId(name.normalize('NFC')));
+  const bytes = new TextEncoder().encode(parseUserId(name));
   return Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
 }
 
