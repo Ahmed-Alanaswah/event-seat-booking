@@ -116,8 +116,9 @@ bottleneck, and the next step would be finer lock groups such as blocks of rows.
 - Each decision reads the clock once and uses that value for both the comparison and
   `ended_at`. Confirm, cancel and expiry share one statement for this, `endHold` in
   `apps/server/src/modules/holds/hold-queries.ts`: confirm and cancel need `clock < expires_at`,
-  expiry needs `clock >= expires_at`. The database rejects a confirm or cancel recorded at or after `expires_at`, and an
-  expiry recorded before it.
+  expiry needs `clock >= expires_at`. The database rejects a confirm or cancel *recorded* at or
+  after `expires_at`, and an expiry recorded before it. It cannot tell whether the recorded time
+  is true: that `ended_at` is the real clock is guaranteed by `endHold`, not by the schema.
 - The expiry scan may use `now()`. It takes no locks, can only be late and never early, and
   unlike `clock_timestamp()` it can use the index.
 
@@ -126,7 +127,11 @@ bottleneck, and the next step would be finer lock groups such as blocks of rows.
 Redis is not rolled back with PostgreSQL, so the limiter runs **once per HTTP request, before
 any transaction opens**. Transaction retries happen inside that step and never reach Redis.
 
-1. Give the HTTP request an attempt id and ask the limiter: admitted or rejected.
+1. Give the HTTP request an attempt id and ask the limiter: admitted or rejected. This happens in
+   Express middleware (`admitBeforeParsing`), ahead of the body parser and of path validation,
+   so a hold request with malformed JSON, a malformed event id or a malformed Idempotency-Key is
+   counted too. When the limiter refused the request, any client error it would have got is
+   answered with that refusal (429, or 503 without Redis) instead.
 2. No idempotency key: rejected means 429, admitted means run the transaction.
 3. With a key, open the transaction and claim the key row. A concurrent request with the same
    key waits here until the first one finishes.
@@ -151,15 +156,29 @@ any transaction opens**. Transaction retries happen inside that step and never r
   three, so a retry replays.
 - Keys last 24 hours. A claim takes over a row older than that in the same statement.
 - Only `POST /events/:id/holds` is limited.
+- **Not counted**, because they happen before the API knows who is asking or what is asked:
+  requests without a valid `X-User-Id` (400, there is no user to count them against), requests
+  nginx refuses before they reach an instance (malformed HTTP, oversized headers, bodies over its
+  1 MB limit), CORS preflights, and other methods or paths. A JSON body over the API's own
+  100 kB limit does reach the API, and is counted.
+- Requests answered before the idempotency step (malformed JSON, malformed event id, malformed
+  key) are counted but never stored under a key: there is no valid request to store.
+- When all 3 attempts of a transaction fail for a transient reason (lock timeout, deadlock,
+  serialization failure), the API answers 503 `SERVICE_UNAVAILABLE` with `Retry-After: 2`.
+  Every attempt was rolled back, so no hold, claim, booking or key row was written, and the same
+  key can be used again. The PostgreSQL error is logged; the client sees a generic message.
+  Other database errors are never retried.
 
 ## Enforced by the database
+
+These hold whatever writes to the database, the API or anything else.
 
 | Invalid state | Prevented by |
 |---------------|--------------|
 | A seat with two open claims | `hold_seats_one_open_claim` |
 | Two active holds for one user | `holds_one_active_per_user` |
-| A hold that does not last 10 minutes | `holds_last_ten_minutes` |
-| Confirm or cancel after the deadline, expiry before it | `holds_end_on_the_right_side_of_expiry` |
+| A hold whose recorded deadline is not 10 minutes after its recorded start | `holds_last_ten_minutes` |
+| A confirm or cancel *recorded* at or after the deadline, an expiry recorded before it | `holds_end_on_the_right_side_of_expiry` |
 | A finished hold or entry changing status again | `keep_final_status` trigger |
 | A `held` seat without an active hold, or `booked` without a confirmed one | `seats_status_matches_hold` |
 | A seat pointing to a hold that does not claim it, or the reverse | `seats_owner_has_claim`, `hold_seats_open_claim_owns_seat` |
@@ -173,5 +192,20 @@ any transaction opens**. Transaction retries happen inside that step and never r
 Constraints that tie two tables together are checked at commit, so a transaction can update
 the tables in any order.
 
-Left to application code, and covered by tests: FIFO order, that the offer's section and
-seat count match the entry, seat adjacency, and that a hold has at least one seat.
+## Enforced by the application only
+
+The API keeps these, and tests cover them, but the schema accepts a writer that breaks them.
+Rollback-only probes against PostgreSQL confirmed the first two.
+
+- **A hold has at least one seat.** An active hold with no claims can be inserted directly.
+- **Recorded times are the database clock.** `created_at` and `ended_at` are values the writer
+  supplies. A direct writer can confirm a hold long after its deadline by recording an earlier
+  `ended_at`; the API cannot, because `endHold` takes both from one `clock_timestamp()` read.
+- FIFO order of the waitlist, that an offer's section and seat count match its entry, and seat
+  adjacency.
+
+Closing the first two in the schema was considered and not done. An "at least one claim" check
+needs a deferred constraint trigger across two tables. Stamping `ended_at` in a trigger would
+record a later instant than the one `endHold` compared with `expires_at`, so a confirm accepted
+just before the deadline could then violate the check constraint: it would trade a guarantee
+against unsupported writers for a failure of R5 in the API. The API is the only supported writer.

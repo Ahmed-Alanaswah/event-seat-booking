@@ -4,7 +4,8 @@ Genuine mistakes made by AI tools on this project, how each was found, and how t
 was checked. This feeds the README section "Where the AI was wrong". Add an entry only when the
 mistake really happened.
 
-Session for all entries so far: Claude Code, `c31070a3-c7e3-4e42-b395-96581c605c72`.
+Sessions: Claude Code `c31070a3-c7e3-4e42-b395-96581c605c72` for entries 1 to 5; the phase 3 audit
+section names its own.
 
 ## Phase 1: architecture
 
@@ -70,6 +71,120 @@ Session for all entries so far: Claude Code, `c31070a3-c7e3-4e42-b395-96581c605c
 - **Correction:** a lighter booked colour in the dark theme, and a darker outline for gold seats.
 - **Evidence:** recalculated at 3.37:1 and 5.19:1.
 
+## Phase 3: independent audit by Codex
+
+Codex reviewed commit `bcda3a8` in session `01a28918-5d74-7fa3-b0c8-12b0933f20ed` and found the
+defects below in code Claude Code wrote in phase 3. Claude Code corrected them in session
+`0ad7b548-02a0-4273-97fb-0b805bf4f8c1`. "Reproduced" means the new regression test was run
+against the `bcda3a8` server code (API images rebuilt from it), and failed as shown, before the
+fix was restored and the same test passed.
+
+Not a defect: DESIGN.md mentions a section lock removed on purpose to show that T1 then fails.
+That was a deliberate test mutation, not an AI mistake. Codex reviewed it without repeating it.
+
+### 6. Confirm ignored the body when matching an idempotency key (R9)
+
+- **Wrong behaviour:** confirming one hold twice with the same key and the bodies
+  `{"check":1}` and `{"check":2}` returned the same 200 both times. R9 requires 422.
+- **Found by:** Codex, on both API instances.
+- **Root cause:** the confirm controller did not read the body, and the service fingerprinted
+  every confirm with `body: null`.
+- **Correction:** the body is part of the fingerprint. No body, an empty body and `{}` remain
+  one bodyless request, fingerprinted as `null` as before, so earlier keys still replay.
+- **Regression tests:** `idempotency.test.ts`, "R9 for confirm": same body, different body,
+  bodyless variants, 8 concurrent repeats across both instances, and two bodies racing under one
+  key. Each checks that PostgreSQL has exactly one booking.
+- **Reproduced:** 3 of the 4 tests failed on `bcda3a8` (`expected [ 200, undefined ] to deeply
+  equal [ 422, 'IDEMPOTENCY_KEY_REUSED' ]`; in the race, both bodies "won"). The concurrent
+  same-body test passed there too, as expected.
+- **Verified:** all 4 pass after the fix.
+
+### 7. Running out of transaction retries answered 500
+
+- **Wrong behaviour:** a hold whose section stayed locked past all three attempts got
+  `500 INTERNAL_ERROR` after about 6 seconds, for a transient condition.
+- **Found by:** Codex, holding a section lock from another connection.
+- **Root cause:** the transaction runner rethrew the last PostgreSQL error, which the error filter
+  treats as unknown.
+- **Correction:** the retry policy (`transient-retry.ts`) throws `TransactionContentionError`
+  after the last transient failure; the filter answers 503 `SERVICE_UNAVAILABLE` with
+  `Retry-After: 2` and a generic message, and logs the PostgreSQL code and message. Other
+  errors are still thrown at once, without a retry.
+- **Regression tests:** `idempotency.test.ts`, "runs out of lock time", for a hold and for a
+  confirm: 503, the header, no database detail in the body, no hold, claim, booking or key row
+  left, the log line, and success when the same key is used again. Unit tests in
+  `transient-retry.test.ts` cover the three transient codes, the attempt limit, and four kinds
+  of permanent error that must not be retried.
+- **Reproduced:** both integration tests failed on `bcda3a8` with `[ 500, 'INTERNAL_ERROR' ]`
+  after 6.1 seconds each.
+- **Verified:** all pass after the fix.
+
+### 8. Two different user ids could become one user
+
+- **Wrong behaviour:** an id and the same id with a trailing no-break space reached the same
+  hold. The browser client also normalized names to NFC, which direct clients did not, so
+  canonically equivalent names were one user in the browser and two in curl.
+- **Found by:** Codex, with live `/me` requests.
+- **Root cause:** `parseUserId` used `String.prototype.trim()`, which removes all Unicode
+  whitespace, not only what HTTP removes; `encodeUserIdHeader` applied `normalize('NFC')`.
+- **Correction:** one policy for every client, in `packages/contracts/src/user-id.ts`: the id is
+  exactly the decoded text; only spaces and tabs at the ends are removed, as HTTP does; no
+  normalization; other whitespace at either end is refused with 400.
+- **Regression tests:** `unit/user-id.test.ts` (raw-socket requests, ASCII, Arabic, Chinese and
+  emoji names, composed and decomposed é, UTF-8 read as Latin-1, four kinds of Unicode
+  whitespace, 50 code points of 4 bytes each, malformed input) and `holds.test.ts`, "X-User-Id
+  identity policy", which checks ownership isolation through the API.
+- **Reproduced:** the whitespace test failed on the `bcda3a8` server, which accepted the padded
+  ids instead of answering 400. The NFC part was in the client code, visible at `bcda3a8`.
+- **Verified:** all pass after the fix.
+
+### 9. Some hold requests were not counted by the rate limit (R8)
+
+- **Wrong behaviour:** hold requests with malformed JSON (400) or a malformed event id (404)
+  created no Redis entry, so they never counted towards the limit and were never refused with 429.
+- **Found by:** Codex (11 of each, zero entries). While writing the regression test, Claude Code
+  found a third case Codex had not listed: a malformed `Idempotency-Key` (400) was not counted
+  either.
+- **Root cause:** body parsing, path validation and key validation all ran before the service
+  asked the limiter.
+- **Correction:** `admitBeforeParsing` asks the limiter in Express middleware, ahead of the body
+  parser; the service validates the event id after admission; a refused request gets 429 (or 503)
+  instead of any client error. R8/R9 precedence is unchanged. Requests without a valid
+  `X-User-Id` still cannot be counted; this is documented in coordination.md.
+- **Regression tests:** `idempotency.test.ts`, "R8 counts hold requests that fail before
+  reaching the hold logic".
+- **Reproduced:** failed on `bcda3a8`: `expected +0 to be 3` Redis entries.
+- **Verified:** passes after the fix. A manual check also showed a 413 for an oversized body is
+  counted.
+
+### 10. The documentation overstated what the database enforces
+
+- **Wrong claim:** DESIGN.md said the schema makes a confirm after the deadline "impossible".
+- **Found by:** Codex, with rollback-only SQL probes; repeated by Claude Code on the same stack.
+  PostgreSQL accepted an active hold with no claims, and a confirm 10 minutes after the deadline
+  recorded with an `ended_at` one minute before it. The rollback left no rows.
+- **Root cause:** the check constraint compares the recorded `ended_at`, which the writer
+  supplies; only the API guarantees that it is the database clock.
+- **Correction:** coordination.md, DESIGN.md and the README now separate rules the database
+  enforces from rules only the application keeps. No schema change: the reasons are in
+  coordination.md, "Enforced by the application only".
+- **Verified:** documentation only; no test.
+
+### 11. Weak test evidence
+
+- **The lost-response test** could pass if the retry, not the original request, committed first:
+  it checked the database only after retrying. It now waits until the original transaction has
+  committed the hold and the stored response, then requires the retry to return that stored body
+  and the same hold.
+- **"Never limits confirm, cancel or reads"** made no read request. It now reads the event, the
+  seat map and `/me` on both instances after the limit is reached.
+- **Test data accumulated:** every run left its events behind (25 at the time of the audit). Test
+  files now delete the events they created and their users' idempotency keys, after the
+  consistency audit, and refuse to touch any other event. The 25 older test events were left in
+  place. Found by Codex.
+- **Verified:** the full run left the count of test events at 25, and the demonstration event
+  unchanged (same checksum of all 500 seats).
+
 ## Checks that failed for other reasons
 
 - **Worker crash check, first attempt (phase 2).** The command aimed at the wrong process id, and
@@ -86,3 +201,9 @@ Session for all entries so far: Claude Code, `c31070a3-c7e3-4e42-b395-96581c605c
   Arabic name's bytes read as Latin-1, contained U+0085, a control character, so the client
   correctly refused it before sending. Repeated with an Arabic name whose lookalike has no control
   characters: the two names stayed separate users.
+- **Identity regression test, first run (phase 3 audit corrections).** The new test for
+  canonically equivalent names failed because of the test, not the server: in its second round,
+  the "other" user already had an active hold of their own from the first round, so `/me` was
+  not empty. The assertion now checks that the other user's active hold is never the owner's.
+- **Lint, same session.** Three errors in the new tests (an untyped query result, and `async`
+  functions without `await`). Fixed in the tests; no rule was relaxed.

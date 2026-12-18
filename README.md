@@ -37,7 +37,10 @@ and containers. `npm run lint`, `npm run typecheck` and `npm run build` check th
 
 The integration tests include the required T1, T4 and T5 (`tests/integration/mandatory.test.ts`).
 One file, `resilience.test.ts`, kills `api-1` and stops Redis on purpose, then waits for both to
-come back. Each test file creates its own event, so the demo event is left alone.
+come back. Each test file creates its own event and random user ids, so the demo event is left
+alone. When a file passes its consistency audit, it deletes its events and its users' idempotency
+keys, and nothing else; it refuses to delete the demo event or any event it did not create. A
+file that fails its audit leaves its data for inspection.
 
 ## How it fits together
 
@@ -91,8 +94,19 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
   their place, and is considered again at the next release in that section.
 - **Cancelled seats** become free at once, unless someone is waiting in that section. Then they
   stay reserved, and show as "held", until a worker has served the waitlist.
-- **`X-User-Id` is UTF-8**, so names can be in Arabic. Plain ASCII ids work as usual. The limit of
-  50 counts characters, not bytes.
+- **`X-User-Id` is UTF-8**, so names can be in Arabic. Plain ASCII ids work as usual. The id is
+  exactly the decoded text: only the spaces and tabs that HTTP itself strips are removed, and
+  there is no Unicode normalization, so "é" typed as one code point and as "e" plus an accent are
+  two users, in the browser and in curl alike. Other whitespace at either end, control
+  characters and malformed UTF-8 are refused with 400. The limit of 50 counts code points, not
+  bytes.
+- **What the rate limit counts.** Every hold request from a valid `X-User-Id`, including ones
+  with malformed JSON, a malformed event id or a malformed `Idempotency-Key`. Over the limit
+  these get 429 like any other. A request without a valid `X-User-Id` cannot be counted against
+  anyone and gets 400. Details in [coordination.md](docs/architecture/coordination.md).
+- **Confirm bodies.** Confirm needs no body. Under an idempotency key, a body is compared like
+  any other: no body, an empty body and `{}` are the same request, anything else under the same
+  key gets 422.
 - **`/health` always answers 200** and reports each connection in the body. It does not need
   `X-User-Id`.
 - **Redis down.** The rate limit cannot be checked, so new hold requests get 503. An exact repeat of
@@ -114,7 +128,15 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
 - **nginx can take up to about 12 seconds** to send traffic to a restarted API instance again. Its
   DNS cache is short (2 s) but not zero; until it refreshes, every request goes to the other one.
 - **Retried transactions.** A statement waits at most 2 seconds for a lock
-  (`DATABASE_LOCK_TIMEOUT_MS`); the transaction is then retried, up to 3 times in all.
+  (`DATABASE_LOCK_TIMEOUT_MS`); the transaction is then retried, up to 3 times in all. If all
+  three fail, the answer is 503 `SERVICE_UNAVAILABLE` with `Retry-After: 2`, after about 6
+  seconds, and nothing has been written.
+- **The schema does not check everything.** It refuses double bookings and inconsistent states,
+  but trusts the API for some rules, such as recorded times being the database clock and a hold
+  having at least one seat. See "Enforced by the application only" in
+  [coordination.md](docs/architecture/coordination.md).
+- **Expired idempotency keys are not deleted yet.** A key older than 24 hours is taken over when
+  reused, but old rows stay. Bounded cleanup belongs to the Phase 4 workers.
 
 ## Where the AI was wrong
 

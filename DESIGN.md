@@ -15,8 +15,10 @@ full strategy is in [docs/architecture/coordination.md](docs/architecture/coordi
 **Enforcement.** Even if the code were wrong, the schema refuses a double booking. A partial
 unique index allows one open claim per seat; deferred constraints require that a held or booked
 seat points at a hold that claims it, that seat and hold statuses agree, and that a confirmed
-hold has exactly one booking. A check constraint makes a confirm or cancel impossible at or after
-`expires_at`, and an expiry impossible before it.
+hold has exactly one booking. A check constraint refuses a confirm or cancel *recorded* at or
+after `expires_at`, and an expiry recorded before it. Some rules are the application's alone:
+that the recorded time is the real clock, and that a hold has at least one seat. A direct
+writer could break those; the split is listed in the coordination document.
 
 **Time.** The database clock decides. It is read with `clock_timestamp()` in its own statement
 after the locks are held, because a transaction that waited for a lock would otherwise use a
