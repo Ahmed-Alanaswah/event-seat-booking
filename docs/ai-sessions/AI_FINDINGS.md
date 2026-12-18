@@ -254,6 +254,31 @@ Session: Claude Code `6692a407-817f-454e-8620-5e5b63419fe3`.
   "خريطة المقاعد" and `dir="ltr"` with "Seat map"; the full suite result is under "Phase 5 checks"
   below.
 
+## Phase 6: integration and load testing
+
+Session: Codex `01a289ae-7030-7a63-8af7-eafc65fa7b30`.
+
+### 16. The resilience test released the stack while one API was still reconnecting
+
+- **Evidence.** In the first full-suite run, T1 returned one 201, 99 seat conflicts and 100
+  unexpected 503 responses. Both T4 cases also received alternating 503 responses.
+  The `api-1` logs showed that its Redis client was still unable to send commands.
+- **Cause.** The test waited for one hold to succeed after Redis restarted, then checked only
+  that nginx reached both instances. `/health` can respond with an instance ID while Redis is
+  still down for that instance.
+- **Correction.** The resilience teardown waits for both API instances to report PostgreSQL
+  and Redis up through nginx. The load script uses the same check before launching users.
+- **Verification.** The full rerun passed all 222 existing tests, including T1–T5 and the
+  global PostgreSQL audit. A second audit after the suite found zero invariant violations.
+
+### 17. The first load report ended the total-runtime timer before cleanup
+
+- **Evidence.** The initial report printed 6,217 ms before removing its PostgreSQL and Redis
+  test data, so the recorded duration omitted part of the run.
+- **Correction.** The final report stops the timer after cleanup and the database pool closes.
+  The measured total was 4,902 ms. The 3,882 ms workload duration is reported separately.
+  See the [recorded run](../../README.md#recorded-run).
+
 ## Checks that failed for other reasons
 
 - **Worker crash check, first attempt (phase 2).** The command aimed at the wrong process id, and
@@ -310,3 +335,7 @@ Session: Claude Code `6692a407-817f-454e-8620-5e5b63419fe3`.
 - **Source text (phase 5).** The Unicode isolates that keep seat ids left to right were written
   into one source file as invisible characters. Replaced with escape sequences in the source; a
   search found no other invisible isolates in the web app.
+- **Windows production build (phase 6).** The first web build could not connect to Turbopack's
+  PostCSS workers over loopback. An unrestricted retry reused failures from the build cache.
+  Moving aside the generated Turbopack caches let `npm run build` pass. A separate production
+  build from clean tracked source also passed in Docker.

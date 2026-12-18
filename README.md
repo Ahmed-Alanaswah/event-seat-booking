@@ -74,8 +74,55 @@ invariants and reconciles successful API confirmations with persisted bookings a
 Successful runs clean up their event and test keys. A failed check exits nonzero and retains the
 event for inspection.
 
-The benchmark measures an opening rush against one local stack and one 500-seat event. It does
-not model continuous browser polling or sustained sales traffic.
+The benchmark measures an opening rush against one local stack and one 500-seat event.
+Continuous browser polling and sustained sales traffic are outside this workload.
+
+### Recorded run
+
+On 18 December 2026, all 1,000 users started within 924 ms. PostgreSQL recorded 385 booked
+seats and zero double bookings. The p95 request latency was 2.334 s and total execution took
+4.902 s, including cleanup. All 800 failed requests were expected capacity conflicts.
+
+<details>
+<summary>Load-test output</summary>
+
+```json
+{
+  "users": 1000,
+  "launchWindowMs": 924,
+  "requests": {
+    "total": 1200,
+    "holds": 1000,
+    "confirmations": 200
+  },
+  "successfulHolds": 200,
+  "successfulConfirmations": 200,
+  "bookedSeats": 385,
+  "doubleBookings": 0,
+  "failedRequests": {
+    "total": 800,
+    "capacity": {
+      "SEAT_UNAVAILABLE": 800
+    },
+    "serverOrTransport": {},
+    "other": {}
+  },
+  "p95RequestMs": 2334,
+  "workloadMs": 3882,
+  "apiInstances": {
+    "api-2": 600,
+    "api-1": 600
+  },
+  "workersRunningAtStart": [
+    "worker-1",
+    "worker-2"
+  ],
+  "databaseAudit": [],
+  "totalExecutionMs": 4902
+}
+```
+
+</details>
 
 ## How it fits together
 
