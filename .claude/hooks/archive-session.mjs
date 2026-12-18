@@ -8,6 +8,7 @@
 // because 2 would stop the assistant from finishing its turn.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -55,9 +56,21 @@ function lastClaudeText(file) {
   return '';
 }
 
+// Codex writes its task_complete record a moment after its Stop hook starts.
+function codexTurnComplete(file) {
+  return records(fs.readFileSync(file, 'utf8')).at(-1)?.payload?.type === 'task_complete';
+}
+
 // true: final message seen. false: timed out. null: nothing to check against.
-async function waitForTranscript(file, finalMessage) {
+async function waitForTranscript(file, finalMessage, waitForCodexTurn) {
   const deadline = Date.now() + WAIT_MS;
+  if (waitForCodexTurn) {
+    while (Date.now() < deadline) {
+      if (codexTurnComplete(file)) return true;
+      await sleep(150);
+    }
+    return false;
+  }
   if (finalMessage) {
     while (Date.now() < deadline) {
       const last = lastClaudeText(file);
@@ -107,6 +120,45 @@ function copySidecars(sourceDir, targetDir) {
   return count;
 }
 
+const CODEX_SESSIONS = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'sessions');
+
+function codexRollouts() {
+  if (!fs.existsSync(CODEX_SESSIONS)) return [];
+  return fs.readdirSync(CODEX_SESSIONS, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+function firstRecord(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(256 * 1024);
+    const text = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8');
+    return JSON.parse(text.split('\n')[0]);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Codex's SessionEnd hook sends no transcript_path; find the rollout by its session id.
+function findCodexTranscript(session) {
+  return codexRollouts().find((file) => path.basename(file).endsWith(`-${session}.jsonl`)) ?? null;
+}
+
+// Codex keeps subagent threads (such as its approval reviewer) in rollouts of their own
+// whose first record names the parent thread.
+function copyCodexSubagents(session, targetDir) {
+  let count = 0;
+  for (const file of codexRollouts()) {
+    if (firstRecord(file)?.payload?.parent_thread_id !== session) continue;
+    copyPreserving(file, path.join(targetDir, path.basename(file)), true);
+    count++;
+  }
+  return count;
+}
+
 function currentPhase() {
   try {
     return fs.readFileSync(path.join(ROOT, 'docs', 'ai-sessions', 'CURRENT_PHASE'), 'utf8').trim();
@@ -136,7 +188,8 @@ async function main(tool, args) {
     ? { hook_event_name: 'ManualImport', transcript_path: path.resolve(args[1] ?? '') }
     : JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, ''));
   const event = input.hook_event_name;
-  const source = input.transcript_path;
+  const source = input.transcript_path
+    ?? (tool === 'codex' && input.session_id ? findCodexTranscript(input.session_id) : null);
 
   if (!source || !fs.existsSync(source)) throw new Error(`no transcript at transcript_path: ${source}`);
   const name = path.basename(source);
@@ -153,11 +206,13 @@ async function main(tool, args) {
   const target = path.join(RAW, tool, name);
   copyPreserving(source, target, true);
   const finalMessageSeen = await waitForTranscript(
-    source, tool === 'claude' && event === 'Stop' ? input.last_assistant_message?.trim() : null);
+    source,
+    tool === 'claude' && event === 'Stop' ? input.last_assistant_message?.trim() : null,
+    tool === 'codex' && event === 'Stop');
   const bytes = copyPreserving(source, target, true);
   const sidecars = tool === 'claude'
     ? copySidecars(source.replace(/\.jsonl$/, ''), target.replace(/\.jsonl$/, ''))
-    : 0;
+    : copyCodexSubagents(session, target.replace(/\.jsonl$/, ''));
 
   log(tool, { event, session, reason: input.reason, phase: currentPhase(), commit: gitHead(), bytes, sidecars, finalMessageSeen });
 }
