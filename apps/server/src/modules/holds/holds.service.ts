@@ -50,6 +50,12 @@ export interface HoldCommand {
   userId: string;
 }
 
+export interface ConfirmHoldCommand extends HoldCommand {
+  idempotencyKey: string | undefined;
+  /** The parsed request body, if any. Confirm reads nothing from it, but R9 compares it. */
+  body: unknown;
+}
+
 @Injectable()
 export class HoldsService {
   constructor(
@@ -83,13 +89,13 @@ export class HoldsService {
     }
   }
 
-  confirmHold(command: HoldCommand & { idempotencyKey: string | undefined }): Promise<HttpOutcome> {
+  confirmHold(command: ConfirmHoldCommand): Promise<HttpOutcome> {
     const request = {
       userId: command.userId,
       key: command.idempotencyKey,
       method: 'POST',
       path: `/holds/${command.holdId}/confirm`,
-      body: null,
+      body: confirmBodyForFingerprint(command.body),
       admission: { kind: 'admitted' } as const,
     };
     return this.idempotency.execute(request, async (trx) => {
@@ -205,6 +211,20 @@ export class HoldsService {
 }
 
 const sectionOf = (seatId: string) => seatId.slice(0, 1);
+
+/**
+ * No body, and an empty JSON object (what a client that always sends Content-Type gets), are the
+ * same bodyless confirm. Both stay null, the value every confirm was fingerprinted with before
+ * bodies were compared, so keys stored by earlier versions still replay.
+ */
+function confirmBodyForFingerprint(body: unknown): unknown {
+  const isEmptyObject =
+    typeof body === 'object' &&
+    body !== null &&
+    !Array.isArray(body) &&
+    Object.keys(body).length === 0;
+  return body === undefined || isEmptyObject ? null : body;
+}
 
 async function eventExists(trx: DatabaseTransaction, eventId: string): Promise<boolean> {
   const { rows } = await sql`SELECT 1 FROM events WHERE id = ${eventId}`.execute(trx);

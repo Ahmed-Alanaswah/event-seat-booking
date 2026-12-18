@@ -31,12 +31,14 @@ export class HoldsController {
     @UserId() userId: string,
     @Param('holdId') holdId: string,
     @Headers('idempotency-key') key: string | undefined,
+    @Body() body: unknown,
     @Res() response: Response,
   ): Promise<void> {
     const outcome = await this.holds.confirmHold({
       userId,
       holdId: requireUuid(holdId, holdNotFound),
       idempotencyKey: parseIdempotencyKey(key),
+      body,
     });
     sendOutcome(response, outcome);
   }
