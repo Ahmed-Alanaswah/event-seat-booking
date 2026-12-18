@@ -108,6 +108,17 @@ services:
     <<: *worker
     environment: { <<: *worker-environment, INSTANCE_ID: worker-2 }
 
+  # Tests only (T3 and the crash tests): a worker that stops at WORKER_FAULT_POINT so the test can
+  # kill it there. Behind a profile, so `docker compose up` never starts it.
+  worker-fault:
+    <<: *worker
+    profiles: [fault-injection]
+    restart: 'no'
+    environment:
+      <<: *worker-environment
+      INSTANCE_ID: worker-fault
+      WORKER_FAULT_POINT: ${WORKER_FAULT_POINT:-}
+
   nginx:
     image: nginx:stable-alpine
     volumes: ['./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro']

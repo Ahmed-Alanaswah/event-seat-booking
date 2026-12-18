@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FAULT_POINTS } from '../testing/fault-injection.js';
 
 const port = z.coerce.number().int().min(1).max(65535);
 const postgresUrl = z.url({ protocol: /^postgres(ql)?$/ });
@@ -15,6 +16,11 @@ export const workerConfigSchema = z.object({
   /** Touched after every successful loop. The container health check reads its age. */
   WORKER_HEARTBEAT_FILE: z.string().min(1),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(250),
+  /** Tests only: see platform/testing/fault-injection.ts. Empty means none. */
+  WORKER_FAULT_POINT: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(FAULT_POINTS).optional(),
+  ),
 });
 
 export const apiConfigSchema = z.object({
