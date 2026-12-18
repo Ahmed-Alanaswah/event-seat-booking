@@ -80,3 +80,20 @@ export function countBy<T>(items: T[], keyOf: (item: T) => string | number | nul
   }
   return counts;
 }
+
+export const joinWaitlist = (
+  eventId: string,
+  user: string,
+  section: string,
+  count: number,
+  options: CallOptions = {},
+) =>
+  call(`/events/${eventId}/waitlist`, {
+    ...options,
+    method: 'POST',
+    user,
+    body: { section, count },
+  });
+
+export const leaveWaitlist = (entryId: string, user: string, options: CallOptions = {}) =>
+  call(`/waitlist/${entryId}`, { ...options, method: 'DELETE', user });

@@ -16,6 +16,7 @@ import {
   seatsOf,
 } from '../support/database.js';
 import { createPool } from '../support/stack.js';
+import { waitFor } from '../support/wait.js';
 
 // Matchers typed as unknown: expect.any() returns any, which the lint rules refuse.
 const anyString: unknown = expect.any(String);
@@ -274,22 +275,30 @@ describe('R2: one active hold per user', () => {
 });
 
 describe('R4 and R5: expiry decided by the database clock', () => {
-  it('refuses to confirm or cancel an expired hold that no worker has processed yet', async () => {
+  it('refuses to confirm or cancel an overdue hold, then a worker expires it', async () => {
     const user = newUser();
     const created = await holdOk(user, ['A-5-1', 'A-5-2']);
-    await ageHold(pool, created.holdId, '10 minutes');
+    // Holding the section lock keeps the workers out while the overdue hold is unprocessed.
+    const lock = await lockSection(pool, eventId, 'A');
+    try {
+      await ageHold(pool, created.holdId, '10 minutes');
+      // Not processed yet: the seats stay unavailable, even to their former holder.
+      expect(await statusOf(user, 'A-5-1')).toBe('held');
+      expect(await statusOf(newUser(), 'A-5-1')).toBe('held');
+      expect((await me(user)).activeHold).toBeNull();
+    } finally {
+      await lock.release();
+    }
 
+    // Refused whether or not a worker has got there first.
     const confirmed = await confirm(created.holdId, user);
     expect([confirmed.status, confirmed.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
     const cancelled = await cancel(created.holdId, user);
     expect([cancelled.status, cancelled.errorCode()]).toEqual([409, 'HOLD_NOT_ACTIVE']);
 
-    // Not processed yet: the seats stay unavailable, even to their former holder.
-    expect(await statusOf(user, 'A-5-1')).toBe('held');
-    expect(await statusOf(newUser(), 'A-5-1')).toBe('held');
-    expect((await me(user)).activeHold).toBeNull();
-    const other = await hold(eventId, newUser(), ['A-5-1']);
-    expect(other.errorCode()).toBe('SEAT_UNAVAILABLE');
+    await waitFor(async () => (await statusOf(newUser(), 'A-5-1')) === 'free', 'expiry');
+    expect(await holdsOf(pool, eventId, user)).toEqual([{ id: created.holdId, status: 'expired' }]);
+    expect(await statusOf(newUser(), 'A-5-2')).toBe('free');
   });
 
   it('lets the user hold again, expiring their overdue hold first', async () => {
@@ -317,7 +326,11 @@ describe('R4 and R5: expiry decided by the database clock', () => {
 
     const result = await confirming;
     expect([result.status, result.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
-    expect((await holdsOf(pool, eventId, user))[0]?.status).toBe('active');
+    // A worker, not the refused confirm, ends it.
+    await waitFor(
+      async () => (await holdsOf(pool, eventId, user))[0]?.status === 'expired',
+      'expiry',
+    );
   });
 
   it('confirms after the same lock wait when the deadline is still ahead', async () => {

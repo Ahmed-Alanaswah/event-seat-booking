@@ -1,0 +1,116 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { HoldResponse, MeResponse, WaitlistEntryResponse } from '@seat-booking/contracts';
+import type { Pool } from 'pg';
+import { call, confirm, hold, joinWaitlist, newUser } from './api.js';
+import { waitFor } from './wait.js';
+
+const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+export const compose = (...args: string[]) =>
+  execFileSync('docker', ['compose', ...args], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+
+export const docker = (...args: string[]) =>
+  execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' });
+
+/** Every seat id of a section, in row and seat order. */
+export const sectionSeats = (section: string) =>
+  Array.from({ length: 100 }, (_, i) => `${section}-${Math.floor(i / 10) + 1}-${(i % 10) + 1}`);
+
+/** Books the given seats through the API, six at a time, each group by a new user. */
+export async function bookSeats(eventId: string, seatIds: string[]): Promise<void> {
+  for (let i = 0; i < seatIds.length; i += 6) {
+    const user = newUser('filler');
+    const held = await hold(eventId, user, seatIds.slice(i, i + 6));
+    if (held.status !== 201) throw new Error(`Could not hold filler seats: ${held.text}`);
+    const booked = await confirm(held.json<HoldResponse>().holdId, user);
+    if (booked.status !== 200) throw new Error(`Could not book filler seats: ${booked.text}`);
+  }
+}
+
+/** Books every seat of the section except `left`, so that only those can ever be offered. */
+export const bookAllBut = (eventId: string, section: string, left: string[]) =>
+  bookSeats(
+    eventId,
+    sectionSeats(section).filter((seat) => !left.includes(seat)),
+  );
+
+export async function holdOrFail(eventId: string, user: string, seatIds: string[]) {
+  const result = await hold(eventId, user, seatIds);
+  if (result.status !== 201) throw new Error(`Hold failed: ${result.text}`);
+  return result.json<HoldResponse>();
+}
+
+export async function joinOrFail(eventId: string, user: string, section: string, count: number) {
+  const result = await joinWaitlist(eventId, user, section, count);
+  if (result.status !== 201) throw new Error(`Join failed: ${result.text}`);
+  return result.json<WaitlistEntryResponse>();
+}
+
+export const me = async (eventId: string, user: string) =>
+  (await call(`/me?eventId=${eventId}`, { user })).json<MeResponse>();
+
+export interface EntryState {
+  status: string;
+  offers: { holdId: string; status: string; seatIds: string[] }[];
+}
+
+/** An entry and every hold ever offered for it, straight from PostgreSQL. */
+export async function entryState(pool: Pool, entryId: string): Promise<EntryState> {
+  const entry = await pool.query<{ status: string }>(
+    'SELECT status FROM waitlist_entries WHERE id = $1',
+    [entryId],
+  );
+  const offers = await pool.query<{ holdId: string; status: string; seatIds: string[] }>(
+    `SELECT hold.id AS "holdId", hold.status,
+            array_agg(claim.seat_id ORDER BY claim.position) AS "seatIds"
+     FROM holds AS hold JOIN hold_seats AS claim ON claim.hold_id = hold.id
+     WHERE hold.waitlist_entry_id = $1 GROUP BY hold.id`,
+    [entryId],
+  );
+  return { status: entry.rows[0]!.status, offers: offers.rows };
+}
+
+/** Seats of an event that are still waiting for an allocation pass. */
+export async function releasingSeats(pool: Pool, eventId: string): Promise<number> {
+  const { rows } = await pool.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM seats WHERE event_id = $1 AND status = 'releasing'`,
+    [eventId],
+  );
+  return rows[0]!.count;
+}
+
+/** True when no worker has anything left to do anywhere: no due hold, no releasing seat. */
+export async function workersIdle(pool: Pool): Promise<boolean> {
+  const { rows } = await pool.query<{ pending: number }>(
+    `SELECT (SELECT count(*) FROM holds WHERE status = 'active' AND expires_at <= clock_timestamp())
+          + (SELECT count(*) FROM seats WHERE status = 'releasing') AS pending`,
+  );
+  return Number(rows[0]!.pending) === 0;
+}
+
+export const WORKERS = ['worker-1', 'worker-2'] as const;
+
+export function stopWorkers(): void {
+  compose('stop', ...WORKERS);
+}
+
+export function startWorkers(): void {
+  compose('up', '-d', '--wait', ...WORKERS);
+}
+
+/** Runs `work` with both normal workers stopped, and always starts them again. */
+export async function withWorkersStopped<T>(pool: Pool, work: () => Promise<T>): Promise<T> {
+  // Let them finish everything else first, so nothing unrelated is left waiting meanwhile.
+  await waitFor(() => workersIdle(pool), 'the workers to finish pending work', 30_000);
+  stopWorkers();
+  try {
+    return await work();
+  } finally {
+    startWorkers();
+  }
+}
