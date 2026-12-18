@@ -3,6 +3,7 @@ import { EventsModule } from './modules/events/events.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { HoldsModule } from './modules/holds/holds.module.js';
 import { ProfileModule } from './modules/profile/profile.module.js';
+import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
 import type { ApiConfig } from './platform/config/config.js';
 import { PlatformModule } from './platform/platform.module.js';
 
@@ -17,6 +18,7 @@ export class ApiModule {
         EventsModule,
         HoldsModule,
         ProfileModule,
+        WaitlistModule,
       ],
     };
   }
