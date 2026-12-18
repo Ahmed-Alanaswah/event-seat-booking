@@ -2,7 +2,13 @@ import { execFileSync } from 'node:child_process';
 import type { HoldResponse } from '@seat-booking/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { confirm, hold, newUser } from '../support/api.js';
-import { auditConsistency, createTestEvent, holdsOf, lockSection } from '../support/database.js';
+import {
+  auditConsistency,
+  createTestEvent,
+  disposeTestData,
+  holdsOf,
+  lockSection,
+} from '../support/database.js';
 import { API_INSTANCE_URLS, createPool, PROXY_URL } from '../support/stack.js';
 
 /** Breaks parts of the running stack on purpose, and restores them before it ends. */
@@ -39,6 +45,7 @@ afterAll(async () => {
   compose('start', 'redis');
   await waitFor(proxyReachesBothInstances, 'nginx to reach both instances');
   expect(await auditConsistency(pool, eventId)).toEqual([]);
+  await disposeTestData(pool);
   await pool.end();
 });
 

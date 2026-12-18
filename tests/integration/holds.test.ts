@@ -5,11 +5,12 @@ import type {
   SeatResponse,
 } from '@seat-booking/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { call, cancel, confirm, countBy, hold, newUser } from '../support/api.js';
+import { call, cancel, confirm, countBy, hold, newUser, testUser } from '../support/api.js';
 import {
   ageHold,
   auditConsistency,
   createTestEvent,
+  disposeTestData,
   holdsOf,
   lockSection,
   seatsOf,
@@ -28,6 +29,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   expect(await auditConsistency(pool, eventId)).toEqual([]);
+  await disposeTestData(pool);
   await pool.end();
 });
 
@@ -113,6 +115,68 @@ describe('X-User-Id', () => {
     expect(await statusOf(spaced, 'A-9-2')).toBe('mine');
     expect(await statusOf(escaped, 'A-9-2')).toBe('held');
     expect((await me(escaped)).activeHold).toBeNull();
+  });
+});
+
+describe('X-User-Id identity policy', () => {
+  /** The name's UTF-8 bytes as header characters, as curl sends them. */
+  const rawUtf8 = (name: string) => Buffer.from(name, 'utf8').toString('latin1');
+
+  async function expectSeparateUsers(owner: string, other: string, seatId: string) {
+    const created = await holdOk(owner, [seatId]);
+    expect(await statusOf(owner, seatId)).toBe('mine');
+    expect(await statusOf(other, seatId)).toBe('held');
+    expect((await me(other)).activeHold?.holdId).not.toBe(created.holdId);
+    expect((await confirm(created.holdId, other)).errorCode()).toBe('HOLD_NOT_FOUND');
+    expect((await cancel(created.holdId, other)).errorCode()).toBe('HOLD_NOT_FOUND');
+    expect((await me(owner)).activeHold?.holdId).toBe(created.holdId);
+  }
+
+  it('keeps canonically equivalent but different names apart', async () => {
+    const suffix = newUser('');
+    const composed = testUser(`Jos\u00e9${suffix}`);
+    const decomposed = testUser(`Jose\u0301${suffix}`);
+    expect(composed.normalize('NFC')).toBe(decomposed.normalize('NFC'));
+    await expectSeparateUsers(composed, decomposed, 'A-9-3');
+    await expectSeparateUsers(decomposed, composed, 'A-9-4');
+  });
+
+  it('never confuses a name with its UTF-8 bytes read as Latin-1', async () => {
+    const suffix = newUser('');
+    const name = testUser(`Jos\u00e9${suffix}`);
+    const lookalike = testUser(rawUtf8(name));
+    expect(lookalike).not.toBe(name);
+    await expectSeparateUsers(name, lookalike, 'A-9-5');
+  });
+
+  it('refuses Unicode whitespace around a name instead of trimming it into another user', async () => {
+    const user = newUser();
+    for (const header of [`${user}\u00a0`, `\u3000${user}`, `${user}\u2003`]) {
+      const response = await fetch(`http://localhost:8080/me?eventId=${eventId}`, {
+        headers: { 'X-User-Id': rawUtf8(header) },
+      });
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      expect([response.status, body.error.code]).toEqual([400, 'INVALID_REQUEST']);
+      expect(body.error.message).toContain('whitespace');
+    }
+    // Spaces and tabs are removed by HTTP itself, so these are the same user, as in a browser.
+    const created = await holdOk(user, ['A-9-6']);
+    const padded = await fetch(`http://localhost:8080/me?eventId=${eventId}`, {
+      headers: { 'X-User-Id': ` \t${user}\t ` },
+    });
+    expect(((await padded.json()) as MeResponse).activeHold?.holdId).toBe(created.holdId);
+  });
+
+  it('allows exactly 50 code points, also when each takes 4 bytes', async () => {
+    const suffix = newUser('').slice(1, 6);
+    const longest = testUser('\u{1F3AB}'.repeat(45) + suffix);
+    expect([...longest]).toHaveLength(50);
+    await holdOk(longest, ['A-9-7']);
+    expect(await statusOf(longest, 'A-9-7')).toBe('mine');
+    const tooLong = await fetch(`http://localhost:8080/me?eventId=${eventId}`, {
+      headers: { 'X-User-Id': rawUtf8(longest + 'x') },
+    });
+    expect(tooLong.status).toBe(400);
   });
 });
 

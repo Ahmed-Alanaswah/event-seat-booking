@@ -1,7 +1,12 @@
 import type { HoldResponse } from '@seat-booking/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cancel, countBy, hold, newUser, type ApiResult } from '../support/api.js';
-import { auditConsistency, createTestEvent, holdsOf } from '../support/database.js';
+import {
+  auditConsistency,
+  createTestEvent,
+  disposeTestData,
+  holdsOf,
+} from '../support/database.js';
 import { API_INSTANCE_URLS, createPool } from '../support/stack.js';
 
 const pool = createPool();
@@ -12,6 +17,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   expect(await auditConsistency(pool, eventId)).toEqual([]);
+  await disposeTestData(pool);
   await pool.end();
 });
 

@@ -1,16 +1,22 @@
 import { randomUUID } from 'node:crypto';
+import { DEMO_EVENT_ID } from '@seat-booking/contracts';
 import type { Pool, PoolClient } from 'pg';
+import { testUsers } from './api.js';
+
+const TEST_EVENT_NAME = 'Integration test';
+const createdEvents = new Set<string>();
 
 /** A new event with the same 500 seats as the seeded one, so that each test starts clean. */
 export async function createTestEvent(pool: Pool): Promise<string> {
   const id = randomUUID();
+  createdEvents.add(id);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query(
       `INSERT INTO events (id, name, starts_at, timezone)
-       VALUES ($1, 'Integration test', now() + interval '30 days', 'Asia/Amman')`,
-      [id],
+       VALUES ($1, $2, now() + interval '30 days', 'Asia/Amman')`,
+      [id, TEST_EVENT_NAME],
     );
     await client.query(
       `INSERT INTO sections (event_id, code) SELECT $1, unnest(ARRAY['A','B','C','D','E'])`,
@@ -31,6 +37,48 @@ export async function createTestEvent(pool: Pool): Promise<string> {
     client.release();
   }
   return id;
+}
+
+/**
+ * Removes the events this test file created, everything in them, and the idempotency keys of the
+ * user ids it registered. Refuses any other event, the demonstration event above all. Call it
+ * after the consistency audit, so that a failed audit leaves the data for inspection.
+ */
+export async function disposeTestData(pool: Pool): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const eventId of createdEvents) {
+      if (eventId === DEMO_EVENT_ID) throw new Error('Refusing to delete the demonstration event');
+      const { rows } = await client.query<{ name: string }>(
+        'SELECT name FROM events WHERE id = $1 FOR UPDATE',
+        [eventId],
+      );
+      if (rows[0]?.name !== TEST_EVENT_NAME) {
+        throw new Error(`Refusing to delete event ${eventId}: it was not created by the tests`);
+      }
+      // Children first; the deferred cross-table checks run at commit, when all are gone.
+      for (const table of [
+        'bookings',
+        'hold_seats',
+        'holds',
+        'waitlist_entries',
+        'seats',
+        'sections',
+      ]) {
+        await client.query(`DELETE FROM ${table} WHERE event_id = $1`, [eventId]);
+      }
+      await client.query('DELETE FROM events WHERE id = $1', [eventId]);
+    }
+    await client.query('DELETE FROM idempotency_keys WHERE user_id = ANY($1)', [testUsers()]);
+    await client.query('COMMIT');
+    createdEvents.clear();
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** Moves a hold back in time, as if it had been created `ago` earlier. */
