@@ -1,11 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
-import type {
-  BookingResponse,
-  HealthResponse,
-  HoldResponse,
-  SeatResponse,
-} from '@seat-booking/contracts';
+import type { BookingResponse, HoldResponse, SeatResponse } from '@seat-booking/contracts';
 import type { Pool } from 'pg';
 import {
   call,
@@ -17,7 +12,7 @@ import {
   type ApiResult,
 } from './support/api.js';
 import { auditConsistency, createTestEvent, disposeTestData } from './support/database.js';
-import { compose, WORKERS } from './support/scenario.js';
+import { compose, proxyHasTwoReadyInstances, WORKERS } from './support/scenario.js';
 import { createPool, createRedis } from './support/stack.js';
 
 const USER_COUNT = 1_000;
@@ -41,10 +36,8 @@ async function checkStack() {
       throw new Error(`Start the Compose stack first: ${service} is down`);
   }
   for (const worker of WORKERS) compose('exec', '-T', worker, 'sh', 'worker-health.sh');
-  const response = await call('/health', { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  const health = response.json<HealthResponse>();
-  if (response.status !== 200 || health.database !== 'up' || health.redis !== 'up') {
-    throw new Error(`PostgreSQL or Redis is unavailable: ${response.text}`);
+  if (!(await proxyHasTwoReadyInstances())) {
+    throw new Error('Both API instances must report PostgreSQL and Redis up through nginx');
   }
 }
 

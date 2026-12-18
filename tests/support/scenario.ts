@@ -1,7 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import type { HoldResponse, MeResponse, WaitlistEntryResponse } from '@seat-booking/contracts';
+import type {
+  HealthResponse,
+  HoldResponse,
+  MeResponse,
+  WaitlistEntryResponse,
+} from '@seat-booking/contracts';
 import type { Pool } from 'pg';
 import { call, confirm, hold, joinWaitlist, newUser } from './api.js';
 import { waitFor } from './wait.js';
@@ -17,6 +22,19 @@ export const compose = (...args: string[]) =>
 
 export const docker = (...args: string[]) =>
   execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' });
+
+/** Both API instances must be reachable through nginx and have their dependencies ready. */
+export async function proxyHasTwoReadyInstances(): Promise<boolean> {
+  const ready = new Set<string>();
+  for (let i = 0; i < 6; i++) {
+    const response = await call('/health', { signal: AbortSignal.timeout(2_000) });
+    if (response.status !== 200 || !response.instance) continue;
+    const { database, redis } = response.json<HealthResponse>();
+    if (database === 'up' && redis === 'up') ready.add(response.instance);
+    if (ready.has('api-1') && ready.has('api-2')) return true;
+  }
+  return false;
+}
 
 /** Every seat id of a section, in row and seat order. */
 export const sectionSeats = (section: string) =>

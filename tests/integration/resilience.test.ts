@@ -9,7 +9,8 @@ import {
   holdsOf,
   lockSection,
 } from '../support/database.js';
-import { API_INSTANCE_URLS, createPool, PROXY_URL } from '../support/stack.js';
+import { proxyHasTwoReadyInstances } from '../support/scenario.js';
+import { API_INSTANCE_URLS, createPool } from '../support/stack.js';
 
 /** Breaks parts of the running stack on purpose, and restores them before it ends. */
 const pool = createPool();
@@ -30,20 +31,15 @@ async function waitFor(check: () => Promise<boolean>, what: string, timeoutMs = 
 
 const healthy = (url: string) => async () => (await fetch(`${url}/health`)).ok;
 
-async function proxyReachesBothInstances() {
-  const seen = new Set<string | null>();
-  for (let i = 0; i < 6; i++) {
-    seen.add((await fetch(`${PROXY_URL}/health`)).headers.get('x-instance-id'));
-  }
-  return seen.has('api-1') && seen.has('api-2');
-}
-
 beforeAll(async () => {
   eventId = await createTestEvent(pool);
 });
 afterAll(async () => {
   compose('start', 'redis');
-  await waitFor(proxyReachesBothInstances, 'nginx to reach both instances');
+  await waitFor(
+    proxyHasTwoReadyInstances,
+    'both API instances to reconnect to PostgreSQL and Redis',
+  );
   expect(await auditConsistency(pool, eventId)).toEqual([]);
   await disposeTestData(pool);
   await pool.end();
