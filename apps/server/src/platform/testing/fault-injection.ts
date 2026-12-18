@@ -24,7 +24,7 @@ export class FaultInjector {
 
   async reach(point: FaultPoint): Promise<void> {
     if (point !== this.point) return;
-    this.logger.warn(`Fault point reached: ${point}. Waiting to be killed.`);
+    this.logger.warn({ event: 'fault_point_reached', point, message: 'Waiting to be killed' });
     await new Promise<never>(() => {
       // Never settles.
     });

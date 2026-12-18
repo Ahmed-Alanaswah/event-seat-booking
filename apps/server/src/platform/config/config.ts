@@ -16,6 +16,8 @@ export const workerConfigSchema = z.object({
   /** Touched after every successful loop. The container health check reads its age. */
   WORKER_HEARTBEAT_FILE: z.string().min(1),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(250),
+  /** How often expired idempotency keys are deleted. Tests shorten it on a test-only worker. */
+  WORKER_CLEANUP_INTERVAL_MS: z.coerce.number().int().min(100).default(60_000),
   /** Tests only: see platform/testing/fault-injection.ts. Empty means none. */
   WORKER_FAULT_POINT: z.preprocess(
     (value) => (value === '' ? undefined : value),

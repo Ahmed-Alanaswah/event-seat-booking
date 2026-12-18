@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { sql } from 'kysely';
 import { Database } from '../../platform/database/database.js';
 import {
@@ -32,6 +32,8 @@ export type PassResult =
  */
 @Injectable()
 export class OfferAllocator {
+  private readonly logger = new Logger(OfferAllocator.name);
+
   constructor(
     private readonly database: Database,
     private readonly transactions: TransactionRunner,
@@ -56,6 +58,14 @@ export class OfferAllocator {
         return result;
       } catch (error) {
         if (!(error instanceof OverdueHoldFound) || restart === MAX_OVERDUE_RESTARTS) throw error;
+        // Not a reason to skip the entry: end that hold first, then run the pass again.
+        this.logger.log({
+          event: 'allocation_restarted',
+          reason: 'overdue_hold',
+          eventId,
+          section,
+          holdId: error.holdId,
+        });
         await this.expiry.expire(error.holdId);
       }
     }
