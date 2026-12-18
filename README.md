@@ -4,10 +4,11 @@ Sells 500 seats for one event, to many people at once, without ever selling a se
 People hold seats for 10 minutes, then confirm them or lose them. Released seats go to a
 waitlist before they go back on sale.
 
-> **Status:** workers done (phase 4 of 8). The API holds, confirms and cancels seats, with the
+> **Status:** web page done (phase 5 of 8). The API holds, confirms and cancels seats, with the
 > rate limit and idempotency keys, and runs the waitlist. Two workers expire holds, offer released
-> seats to the waitlist and clean up old idempotency keys. Tests T1 to T5 pass. Not built yet:
-> the interactive page.
+> seats to the waitlist and clean up old idempotency keys. The page books seats live in English
+> and Arabic. Tests T1 to T5 pass. Not done yet: the load script.
+
 
 ## Run it
 
@@ -32,8 +33,9 @@ You need Node.js 24 or newer, and the stack running.
     npm ci
     npm test
 
-`npm test` runs the unit tests, then the integration tests against the real PostgreSQL, Redis
-and containers. `npm run lint`, `npm run typecheck` and `npm run build` check the code.
+`npm test` runs the unit tests (shared code, and the web page's logic and translations), then
+the integration tests against the real PostgreSQL, Redis and containers. `npm run lint`,
+`npm run typecheck` and `npm run build` check the code.
 
 The integration tests include the required T1, T4 and T5 (`tests/integration/mandatory.test.ts`),
 T2 (`workers.test.ts`) and T3 (`crash-recovery.test.ts`). Some files change the stack on
@@ -65,7 +67,7 @@ browser ──► web (Next.js) :3000
 | `packages/contracts` | Request and response types, validation and error codes shared by server and web |
 | `tests` | Unit and integration tests |
 | `infra/nginx` | Load balancer configuration |
-| `docs/architecture` | [How concurrent operations are coordinated](docs/architecture/coordination.md) |
+| `docs/architecture` | [How concurrent operations are coordinated](docs/architecture/coordination.md) and [how the page works](docs/architecture/frontend.md) |
 | `docs/ai-sessions` | AI session index and findings |
 
 Dependencies point one way, and lint rules check it: modules use `platform`, `platform` never
@@ -98,6 +100,28 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, and someone else's waitlist en
 A waitlist offer is an ordinary 10-minute hold, marked `fromWaitlist` in `GET /me`; confirm or
 cancel it like any other. An offer that runs out passes its seats on to the next entry; the
 entry it was made for stays `offered` and is not served again.
+
+## The web page
+
+Open http://localhost:3000, enter a name, and pick up to six seats. The name is kept in
+localStorage and sent as `X-User-Id`; each name has its own holds, waitlist entries and
+bookings, and the header switches between names. `?event=<id>` opens another event, such as a
+test event.
+
+- **Live updates by polling:** seats and `GET /me` once a second per visible tab, so changes
+  show within about a second (measured 0.24 to 0.74 s). Polling needs nothing more from the
+  server and passes through nginx to both instances unchanged; its cost grows with the number
+  of open pages, which DESIGN.md addresses for a large sale.
+- **Countdown** by the database clock: `GET /me` returns `serverTime`, and the page keeps its
+  offset from the browser's clock.
+- **Every API error code** has a message in both languages, and 429 and 503 count down their
+  `Retry-After`. A hold or confirm that gets no answer is retried with the same
+  `Idempotency-Key`, so it cannot take effect twice.
+- **Waitlist offers** appear as a banner and in the booking panel with their own countdown.
+- Light and dark themes, phones to wide screens, keyboard access to every seat, reduced motion.
+
+Details, and what was checked in the browser: [docs/architecture/frontend.md](docs/architecture/frontend.md).
+
 
 ## Assumptions
 
@@ -139,6 +163,11 @@ entry it was made for stays `offered` and is not served again.
   attempt.
 - **A hold past its deadline** cannot be confirmed (409 `HOLD_EXPIRED`) or cancelled (409
   `HOLD_NOT_ACTIVE`), even before a worker has expired it.
+- **The seat map in Arabic mirrors with the page.** The brief says the whole layout reads right
+  to left and does not say which side of a row seat 1 is on, so in Arabic seat 1 and section A
+  start on the right. Seat ids themselves stay left to right.
+- **No name, no data.** Every API request needs `X-User-Id`, the event details included, so the
+  page asks for a name before it shows the event.
 - **Extra error codes** cover cases the assignment leaves open: `NOT_FOUND`, `EVENT_NOT_FOUND`,
   `WAITLIST_ENTRY_NOT_FOUND`, `WAITLIST_ENTRY_NOT_WAITING`, `SERVICE_UNAVAILABLE` and
   `INTERNAL_ERROR`.
@@ -173,6 +202,13 @@ entry it was made for stays `offered` and is not served again.
   listed under "Workers" in [coordination.md](docs/architecture/coordination.md).
 - **Waitlist offers are made one per transaction.** A release that serves many entries takes one
   short pass per entry, up to 10 per section per loop of each worker.
+
+- **Polling costs one seats request and one `/me` request per second per open page.** Fine for
+  this venue; for a large sale, see "What breaks first" in DESIGN.md.
+- **The page does not show who holds a seat**, only that it is held: the API does not say, by
+  design.
+- **A hold or offer cancelled in its last second is reported as expired** on the page: when a hold
+  disappears from `/me`, the page tells the two apart by the deadline.
 
 ## Where the AI was wrong
 

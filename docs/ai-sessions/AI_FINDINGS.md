@@ -220,6 +220,40 @@ Session: Claude Code `0ad7b548-02a0-4273-97fb-0b805bf4f8c1`.
 - **Verified:** `git diff -w de24dc1` of the file removes no line; it has 77 `expect(` calls
   instead of 75; both tests pass in the full run.
 
+## Phase 5: web page
+
+Session: Claude Code `6692a407-817f-454e-8620-5e5b63419fe3`.
+
+### 14. The page judged a hold's outcome from its first snapshot
+
+- **Wrong behaviour:** to say what happened when a hold disappears (confirmed, expired or
+  cancelled), the page compared the time with the deadline of the hold as it was first seen, and
+  kept that snapshot until the hold id changed. A waitlist offer that a worker had expired was
+  reported as "Offer declined".
+- **Found by:** the browser check of automatic expiry. To avoid waiting 10 minutes, the test
+  moved the offer's deadline in the isolated test event; `/me` and the countdown showed the new
+  deadline, the outcome logic still used the old one. PostgreSQL showed the hold `expired`.
+- **Impact:** a hold's deadline does not change in normal use, so users would not have seen it,
+  but the logic depended on data it had stopped reading.
+- **Correction:** the workspace keeps the latest snapshot of the hold and decides when its id
+  changes (`booking-workspace.tsx`); the decision itself is a pure function (`hold-outcome.ts`).
+- **Verified:** repeated in the browser with an ordinary hold: "Your hold expired", the seat back
+  to Available. `test/hold-outcome.test.ts` covers held, offered, confirmed, expired and
+  cancelled, for holds and offers.
+
+### 15. The first page design broke an existing test's guarantee
+
+- **Wrong behaviour:** the page waits for the saved name, which only the browser can read, so the
+  AI's first version rendered an empty skeleton on the server. The page then no longer served its
+  translated content in the HTML, which `foundation.test.ts` ("serves the web page in ar, laid
+  out rtl") checks with the heading "خريطة المقاعد".
+- **Found by:** the AI, reading the existing tests for port 3000 before running the full suite.
+- **Correction:** the server now renders the real frame of the page with placeholder seats: the
+  translated headings, the stage and the legend. The test was not changed.
+- **Verified:** `curl` with `locale=ar` and `locale=en` cookies returns `dir="rtl"` with
+  "خريطة المقاعد" and `dir="ltr"` with "Seat map"; the full suite result is under "Phase 5 checks"
+  below.
+
 ## Checks that failed for other reasons
 
 - **Worker crash check, first attempt (phase 2).** The command aimed at the wrong process id, and
@@ -261,3 +295,18 @@ Session: Claude Code `0ad7b548-02a0-4273-97fb-0b805bf4f8c1`.
 - **Final suite run, first attempt (phase 4).** The AI ran `npm test -- --silent=false`. npm
   passed the extra argument to the integration run as a file filter, so vitest found no test
   files and exited 1 after the unit tests had passed. Repeated as plain `npm test`: exit 0.
+- **Expiry check in the browser (phase 5).** To shorten a test hold, the AI first changed only
+  `expires_at`, then moved `created_at` with a second `clock_timestamp()` call: the phase 4
+  mistake again. PostgreSQL refused both with `holds_last_ten_minutes`; reading the clock once
+  worked. Only the isolated test event was touched.
+- **Phone layout, first browser check (phase 5).** The sticky header took three rows (about
+  150 px) of a 375 px wide screen, and notices floating above the page were translucent, so the
+  seat map showed through them. The header is now two rows and only sticky on wide screens; the
+  notices have opaque tinted backgrounds and outcomes close after 6 seconds.
+- **Accessibility, self-review before the first run (phase 5).** The AI's first version
+  announced the live count of free seats, which changes every second, and re-read a whole error
+  notice on every tick of its Retry-After countdown. Neither reached a test: the count is no
+  longer a live region, and the countdown is excluded from announcements.
+- **Source text (phase 5).** The Unicode isolates that keep seat ids left to right were written
+  into one source file as invisible characters. Replaced with escape sequences in the source; a
+  search found no other invisible isolates in the web app.

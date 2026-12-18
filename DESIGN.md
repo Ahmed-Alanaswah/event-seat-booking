@@ -49,8 +49,10 @@ entry may need them; a pass that serves nobody frees them.
 2. **Database connections.** Each API instance has a pool of 20; waiting requests hold their
    connection while they wait for a lock. *Fix:* PgBouncer in transaction mode, more API
    instances, and failing fast when the pool is exhausted instead of queueing.
-3. **The seat map.** `GET /seats` returns every seat, to 200,000 people. *Fix:* a cache or read
-   replica refreshed a few times a second, with changes pushed over server-sent events.
+3. **The seat map.** The page polls `GET /seats` (every seat) and `GET /me` once a second, so
+   200,000 open pages send 400,000 requests a second, nearly all with unchanged answers.
+   *Fix:* a cache or read replica refreshed a few times a second, with changes pushed over
+   server-sent events.
 4. **nginx and one Redis.** nginx is a single instance; Redis is a single node for the rate
    limit. *Fix:* a managed load balancer, and Redis with a replica and failover. Failing closed
    on Redis is right for fairness but turns a Redis outage into a sales outage.
