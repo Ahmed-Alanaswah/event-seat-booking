@@ -30,9 +30,10 @@ waitlist join could slip between a cancel's "is anyone waiting?" check and its c
 | Confirm | if sent | sections of the hold | no |
 | Cancel | | sections of the hold | no |
 | Expire | | sections of the hold | no |
-| Allocate one offer | | the one section being allocated | yes |
+| Allocate one offer | | the one section being allocated (`SKIP LOCKED`) | yes |
 | Join waitlist | | the one section | no |
 | Leave waitlist | | the entry's section | no |
+| Clean up old keys | expired keys only (`SKIP LOCKED`) | none | no |
 
 Seat, hold, booking and entry rows need no separate lock order. They are only written by a
 transaction that already holds the section locks covering them, so nobody else can be
@@ -76,18 +77,89 @@ always valid, so it does no harm if the caller then fails.
 
 ## Waitlist priority
 
-- Ending a hold releases its seats, section by section. If anyone is waiting in that section the
-  seats become `releasing`, otherwise `free`. Joins take the same lock, so this check is exact.
-- `releasing` seats are not free. An ordinary hold request gets `SEAT_UNAVAILABLE` for them.
-- Allocation locks one section, reads `free` and `releasing` seats and the waiting entries in
-  `seq` order, and tries the first entry that fits. Joins are serialized by the section lock,
-  so `seq` order is the order in which joins committed.
-- The offer is inserted with
-  `INSERT INTO holds … ON CONFLICT (event_id, user_id) WHERE status = 'active' DO NOTHING`. No
-  row inserted means the user already has an active hold: nothing was written, so allocation
-  simply tries the next entry in the same transaction. The skipped entry keeps its place.
-- Each transaction creates at most one offer. When no entry fits, the pass turns the remaining
-  `releasing` seats to `free`.
+- Ending a hold releases its seats, section by section, under that section's lock. If nobody is
+  waiting in the section, its seats become `free`. If anyone is waiting, the released seats
+  **and every other free seat of the section** become `releasing`. Joins take the same lock, so
+  "is anyone waiting?" is exact.
+- Why the whole section: an entry may fit only by combining released seats with seats that
+  were already free. If those stayed `free`, an ordinary hold could take them before the worker
+  runs, and the first fitting entry would be bypassed. Reserving the complete candidate set at
+  release time closes that window without any check in the hold path.
+- `releasing` seats are not free. An ordinary hold request gets `SEAT_UNAVAILABLE` for them, and
+  the seat map shows them as `held`, so what the map shows and what a hold gets always agree.
+- `releasing` seats are also the durable record of pending work: a section with any of them
+  needs an allocation pass. Nothing else has to be queued, and a crash loses nothing.
+- An allocation pass is one transaction on one section. It locks the section, reads its
+  `releasing` seats and its waiting entries in `seq` order, and serves the first entry that
+  fits and is eligible. Joins are serialized by the section lock, so `seq` order is the order
+  in which joins committed.
+  - **Does not fit** (more seats than are `releasing`): skipped; a later, smaller entry may be
+    served. The skipped entry keeps its place.
+  - **The user has an active hold** that is not overdue: skipped, keeps its place, and is
+    considered again at the next release in that section (the approved policy).
+  - **The user's active hold is overdue:** the pass rolls back, expires that hold in its own
+    transaction (see "Overdue holds"), and starts again. An overdue hold is not a reason to skip.
+  - The offer is inserted with
+    `INSERT INTO holds … ON CONFLICT (event_id, user_id) WHERE status = 'active' DO NOTHING`. If
+    the same user's hold or offer is being inserted in another section, this waits for it. No
+    row inserted means that hold committed: the user is skipped as above. A lock timeout is not
+    a skip: it aborts the transaction, which is retried as a whole.
+- The pass creates at most one offer, then commits. Further passes serve further entries from
+  the remaining `releasing` seats. A pass that serves nobody turns every remaining `releasing`
+  seat of the section to `free`, so a section without a fitting entry goes back on sale at once.
+- **Seat choice:** the first run of consecutive seats in one row, by row then seat number;
+  otherwise the first seats in that order. Deterministic, so a retried pass picks the same seats.
+- Joining the waitlist does not trigger a pass. An entry is served when seats are released, as
+  R7 describes; while seats are plainly free, the user can hold them directly.
+
+## Workers
+
+Two worker processes run the same loop, independently, with no leader and no shared memory.
+PostgreSQL holds all their state.
+
+1. **Expiry.** Read up to 50 due holds (`status = 'active' AND expires_at <= now()`) with no
+   lock, in random order. Expire each with `expireHold`, in its own transaction: lock its
+   sections in order, then `endHold` rechecks the status and the clock. The two workers may
+   pick the same hold; the second finds it ended and does nothing. No hold row is ever locked
+   before the section locks, so the lock order is the same as everywhere else.
+2. **Allocation.** Read the sections that have `releasing` seats, in random order. For each,
+   run passes until it has none, up to 10 offers per section per loop so one busy section
+   cannot starve the others. The section lock is the pass's first lock and is taken with
+   `SKIP LOCKED`: if another worker, or an API request, holds it, this worker moves on and
+   the section is tried again at the next loop. Nothing is held while skipping, so this cannot
+   invert the lock order, and it never treats an entry as ineligible.
+3. **Idempotency cleanup**, once a minute: delete up to 500 keys older than 24 hours at a time,
+   at most 10 batches. Rows are chosen with `FOR UPDATE SKIP LOCKED` and the age is checked
+   again by the delete itself, so a key that a request is reclaiming at that moment is left
+   alone. Key rows are the first lock in the API's order and the cleanup takes no other lock.
+4. Write the heartbeat file, then sleep 250 ms, or not at all when a batch limit was reached.
+
+**Exactly once.** A piece of work may be *attempted* more than once (two workers, a retry after
+a crash). Its *effect* happens once, because every effect is a conditional transition checked
+under the section lock and backed by constraints: `endHold` changes only an active hold on the
+right side of its deadline, an entry leaves `waiting` once (`keep_final_status`), an entry
+has at most one offer (`holds_one_offer_per_entry`), a seat at most one open claim.
+
+**Crashes.** Each unit of work is one transaction. A worker that dies before commit leaves
+nothing: PostgreSQL rolls back when the connection drops, the locks go with it, and the
+`releasing` seats or due hold are still there for the next loop of either worker. A worker that
+dies after a commit has finished that unit; the next pass starts from the committed state. No
+repair is ever needed.
+
+**Retries.** A transaction that loses a lock wait is retried up to 3 times (see below); after
+that the unit is logged and left for the next loop. Errors are caught per unit, so one failing
+hold or section does not stop the others.
+
+**Shutdown.** SIGTERM stops the loop after the current unit of work, logs `Stopped` and closes
+the connections; Docker allows 15 seconds before SIGKILL. The exit code is then 143, because Nest
+re-raises the signal after its shutdown hooks; 137 would mean the grace period ran out.
+
+**Fault injection (tests only).** `WORKER_FAULT_POINT` names one point at which the worker logs
+`Fault point reached` and then waits forever, transaction open, for the test to kill it. The
+points are `expiry-after-first-write`, `allocation-before-first-write`,
+`allocation-after-first-write` and `allocation-after-commit`. Only the `worker-fault` service sets
+it, and that service is behind the `fault-injection` Compose profile, so `docker compose up`
+never starts it. Unset, the checks do nothing.
 
 ## Section locks or one event lock?
 
