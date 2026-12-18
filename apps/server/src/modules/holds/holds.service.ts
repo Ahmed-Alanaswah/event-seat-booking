@@ -23,7 +23,14 @@ import { eventNotFound } from '../events/events.service.js';
 import { lockSections } from '../seats/section-locks.js';
 import { releaseHoldSeats } from '../seats/seat-release.js';
 import { HoldExpiry } from './hold-expiry.js';
-import { endHold, findHoldOwner, holdSeatIds } from './hold-queries.js';
+import {
+  endHold,
+  findActiveHold,
+  findHoldOwner,
+  holdSeatIds,
+  MAX_OVERDUE_RESTARTS,
+  OverdueHoldFound,
+} from './hold-queries.js';
 
 export const holdNotFound = () => new ApiError(404, 'HOLD_NOT_FOUND', 'This hold does not exist');
 const holdNotActive = () =>
@@ -31,16 +38,6 @@ const holdNotActive = () =>
 const holdExpired = () => new ApiError(409, 'HOLD_EXPIRED', 'This hold has expired');
 const activeHoldExists = () =>
   new ApiError(409, 'ACTIVE_HOLD_EXISTS', 'You already hold seats. Confirm or cancel them first.');
-
-/** Thrown inside a transaction to restart it after the user's overdue hold has been expired. */
-class OverdueHoldFound extends Error {
-  constructor(readonly holdId: string) {
-    super('The user has an overdue hold');
-  }
-}
-
-/** Enough for one overdue hold; more would mean holds keep going overdue, which is a bug. */
-const MAX_RESTARTS = 3;
 
 export interface CreateHoldCommand {
   /** As it appeared in the path: not validated yet. */
@@ -96,7 +93,7 @@ export class HoldsService {
       try {
         return await this.idempotency.execute(request, (trx) => this.insertHold(trx, valid));
       } catch (error) {
-        if (!(error instanceof OverdueHoldFound) || restart === MAX_RESTARTS) throw error;
+        if (!(error instanceof OverdueHoldFound) || restart === MAX_OVERDUE_RESTARTS) throw error;
         // Its seats may be in sections this transaction did not lock, so it is expired
         // separately and the request starts again: see "Overdue holds" in coordination.md.
         await this.expiry.expire(error.holdId);
@@ -149,10 +146,7 @@ export class HoldsService {
     const { seatIds } = parseBody(createHoldRequestSchema, body);
     await lockSections(trx, eventId, seatIds.map(sectionOf));
 
-    const current = await sql<{ id: string; overdue: boolean }>`
-      SELECT id, expires_at <= clock_timestamp() AS overdue FROM holds
-      WHERE event_id = ${eventId} AND user_id = ${userId} AND status = 'active'`.execute(trx);
-    const existing = current.rows[0];
+    const existing = await findActiveHold(trx, eventId, userId);
     if (existing?.overdue) throw new OverdueHoldFound(existing.id);
     if (existing) throw activeHoldExists();
 

@@ -58,3 +58,29 @@ export async function holdSeatIds(trx: DatabaseTransaction, holdId: string): Pro
     SELECT seat_id FROM hold_seats WHERE hold_id = ${holdId} ORDER BY position`.execute(trx);
   return rows.map((row) => row.seat_id);
 }
+
+/** The user's active hold in this event, and whether it is past its deadline. */
+export async function findActiveHold(
+  trx: DatabaseTransaction,
+  eventId: string,
+  userId: string,
+): Promise<{ id: string; overdue: boolean } | undefined> {
+  const { rows } = await sql<{ id: string; overdue: boolean }>`
+    SELECT id, expires_at <= clock_timestamp() AS overdue FROM holds
+    WHERE event_id = ${eventId} AND user_id = ${userId} AND status = 'active'`.execute(trx);
+  return rows[0];
+}
+
+/**
+ * Thrown inside a transaction that met an overdue hold whose sections it has not locked. The
+ * caller rolls back, expires the hold in its own transaction, and starts again: see "Overdue
+ * holds" in docs/architecture/coordination.md.
+ */
+export class OverdueHoldFound extends Error {
+  constructor(readonly holdId: string) {
+    super('An overdue hold must be expired first');
+  }
+}
+
+/** Enough for one overdue hold; more would mean holds keep going overdue, which is a bug. */
+export const MAX_OVERDUE_RESTARTS = 3;
