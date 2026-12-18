@@ -37,8 +37,14 @@ export function parseIdempotencyKey(header: string | undefined): string | undefi
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The id in lower case, or undefined if it is not a UUID. */
+export function parseUuid(id: string): string | undefined {
+  return UUID.test(id) ? id.toLowerCase() : undefined;
+}
+
 /** Ids are UUIDs. Anything else cannot exist, so it is reported as not found. */
 export function requireUuid(id: string, notFound: () => ApiError): string {
-  if (!UUID.test(id)) throw notFound();
-  return id.toLowerCase();
+  const uuid = parseUuid(id);
+  if (uuid === undefined) throw notFound();
+  return uuid;
 }

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { TransactionContentionError } from '../database/transaction-runner.js';
+import { admissionOf, notAdmitted } from '../rate-limit/hold-rate-limiter.js';
 import { ApiError } from './api-error.js';
 
 /** Contention clears within seconds: a lock wait is capped at DATABASE_LOCK_TIMEOUT_MS. */
@@ -19,7 +20,12 @@ export class ApiErrorFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
-    const error = this.toApiError(exception);
+    let error = this.toApiError(exception);
+    // A hold request the limiter refused gets that answer, whatever else is wrong with it (R8).
+    const admission = admissionOf(response);
+    if (admission && admission.kind !== 'admitted' && error.status < 500) {
+      error = notAdmitted(admission);
+    }
     response.status(error.status).set(error.headers).json(error.toBody());
   }
 

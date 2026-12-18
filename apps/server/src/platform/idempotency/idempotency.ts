@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { TransactionRunner, type DatabaseTransaction } from '../database/transaction-runner.js';
 import { ApiError } from '../http/api-error.js';
 import type { HttpOutcome } from '../http/http-outcome.js';
-import type { Admission } from '../rate-limit/hold-rate-limiter.js';
+import { notAdmitted, type Admission } from '../rate-limit/hold-rate-limiter.js';
 
 export interface IdempotentRequest {
   userId: string;
@@ -113,24 +113,6 @@ async function runKeepingBusinessErrors(
     await sql`ROLLBACK TO SAVEPOINT idempotent_work`.execute(trx);
     return { status: error.status, body: JSON.stringify(error.toBody()) };
   }
-}
-
-export function notAdmitted(admission: Exclude<Admission, { kind: 'admitted' }>): ApiError {
-  if (admission.kind === 'unavailable') {
-    return new ApiError(
-      503,
-      'SERVICE_UNAVAILABLE',
-      'Seats cannot be held right now. Please try again shortly.',
-    );
-  }
-  const seconds = admission.retryAfterSeconds;
-  return new ApiError(
-    429,
-    'RATE_LIMITED',
-    `Too many hold requests. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
-    {},
-    { 'Retry-After': String(seconds) },
-  );
 }
 
 /** Same method, path and JSON body, ignoring key order and whitespace. */

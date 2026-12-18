@@ -12,9 +12,13 @@ import {
 } from '../../platform/database/transaction-runner.js';
 import { ApiError, invalidRequest } from '../../platform/http/api-error.js';
 import { jsonOutcome, type HttpOutcome } from '../../platform/http/http-outcome.js';
-import { parseBody } from '../../platform/http/request-input.js';
+import { parseBody, parseUuid } from '../../platform/http/request-input.js';
 import { IdempotentExecutor } from '../../platform/idempotency/idempotency.js';
-import { HoldRateLimiter } from '../../platform/rate-limit/hold-rate-limiter.js';
+import {
+  HoldRateLimiter,
+  notAdmitted,
+  type Admission,
+} from '../../platform/rate-limit/hold-rate-limiter.js';
 import { eventNotFound } from '../events/events.service.js';
 import { lockSections } from '../seats/section-locks.js';
 import { releaseHoldSeats } from '../seats/seat-release.js';
@@ -39,10 +43,13 @@ class OverdueHoldFound extends Error {
 const MAX_RESTARTS = 3;
 
 export interface CreateHoldCommand {
+  /** As it appeared in the path: not validated yet. */
   eventId: string;
   userId: string;
   body: unknown;
   idempotencyKey: string | undefined;
+  /** The rate limiter's decision, if it was taken before the body was parsed. */
+  admission: Admission | undefined;
 }
 
 export interface HoldCommand {
@@ -67,19 +74,27 @@ export class HoldsService {
 
   async createHold(command: CreateHoldCommand): Promise<HttpOutcome> {
     // Asked once per HTTP request, before any transaction, so retries never count twice.
-    const admission = await this.rateLimiter.admit(command.userId, randomUUID());
+    // Normally asked already, before the body was parsed: see admitBeforeParsing.
+    const admission =
+      command.admission ?? (await this.rateLimiter.admit(command.userId, randomUUID()));
+    // Counted, but never stored under a key: no event can have this id.
+    const eventId = parseUuid(command.eventId);
+    if (eventId === undefined) {
+      throw admission.kind === 'admitted' ? eventNotFound() : notAdmitted(admission);
+    }
     const request = {
       userId: command.userId,
       key: command.idempotencyKey,
       method: 'POST',
-      path: `/events/${command.eventId}/holds`,
+      path: `/events/${eventId}/holds`,
       body: command.body,
       admission,
     };
+    const valid = { ...command, eventId };
 
     for (let restart = 0; ; restart++) {
       try {
-        return await this.idempotency.execute(request, (trx) => this.insertHold(trx, command));
+        return await this.idempotency.execute(request, (trx) => this.insertHold(trx, valid));
       } catch (error) {
         if (!(error instanceof OverdueHoldFound) || restart === MAX_RESTARTS) throw error;
         // Its seats may be in sections this transaction did not lock, so it is expired
