@@ -3,6 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   call,
   cancel,
+  confirm,
   countBy,
   hold,
   joinWaitlist,
@@ -408,4 +409,100 @@ describe('R7: waitlist priority over ordinary holds', () => {
     expect(new Set(offeredSeats).size).toBe(30);
     expect(new Set(offeredSeats)).toEqual(new Set(left));
   });
+});
+
+describe('R10: invariants after concurrent processing', () => {
+  it('stays consistent while API requests and both workers act on the same sections', async () => {
+    const eventId = await newEvent();
+    // Seeded, so a failure can be replayed.
+    let seed = 20_270_620;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
+    const seatsOf = (section: string, count: number) => {
+      const start = Math.floor(random() * (100 - count));
+      return sectionSeats(section).slice(start, start + count);
+    };
+
+    let successfulHolds = 0;
+    for (let round = 0; round < 4; round++) {
+      const holders = Array.from({ length: 30 }, () => newUser('stress'));
+      const waiters = Array.from({ length: 15 }, () => newUser('stress-wait'));
+      const [held, joined] = await Promise.all([
+        Promise.all(
+          holders.map((user, i) =>
+            hold(eventId, user, seatsOf(pick(['D', 'E']), 1 + (i % 3)), {
+              baseUrl: API_INSTANCE_URLS[i % 2],
+            }).then((result) => ({ user, result })),
+          ),
+        ),
+        Promise.all(
+          waiters.map((user, i) =>
+            joinWaitlist(eventId, user, pick(['D', 'E']), 1 + (i % 3)).then((result) => ({
+              user,
+              result,
+            })),
+          ),
+        ),
+      ]);
+      // A round can find a whole section reserved by a release from the round before: then every
+      // ordinary hold there is refused, by design, until a worker pass has run.
+      const holds = held.filter(({ result }) => result.status === 201);
+      expect(held.every(({ result }) => [201, 409].includes(result.status))).toBe(true);
+      successfulHolds += holds.length;
+
+      // Everything at once: cancels, confirms, deadlines passing, entries leaving.
+      await Promise.all([
+        ...holds.map(({ user, result }, i) => {
+          const holdId = result.json<{ holdId: string }>().holdId;
+          if (i % 4 === 0) return confirm(holdId, user);
+          if (i % 4 === 1) return ageHold(pool, holdId, '10 minutes');
+          return cancel(holdId, user, { baseUrl: API_INSTANCE_URLS[i % 2] });
+        }),
+        ...joined
+          .filter(({ result }) => result.status === 201)
+          .filter(() => random() < 0.3)
+          .map(({ user, result }) =>
+            leaveWaitlist(result.json<WaitlistEntryResponse>().entryId, user),
+          ),
+      ]);
+    }
+
+    await waitFor(
+      async () => {
+        const { rows } = await pool.query<{ pending: number }>(
+          `SELECT (SELECT count(*) FROM seats WHERE event_id = $1 AND status = 'releasing')
+                + (SELECT count(*) FROM holds WHERE event_id = $1 AND status = 'active'
+                   AND expires_at <= clock_timestamp()) AS pending`,
+          [eventId],
+        );
+        return Number(rows[0]!.pending) === 0;
+      },
+      'the workers to finish',
+      30_000,
+    );
+    expect(await auditConsistency(pool, eventId)).toEqual([]);
+    expect(successfulHolds).toBeGreaterThan(0);
+
+    // Every offer went to an entry that was still waiting when it was made, and the map that
+    // users see agrees with the database seat by seat.
+    const { rows: offers } = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM holds WHERE event_id = $1 AND waitlist_entry_id IS NOT NULL`,
+      [eventId],
+    );
+    expect(offers[0]!.count).toBeGreaterThan(0);
+    const map = (await call(`/events/${eventId}/seats`, { user: newUser('viewer') })).json<
+      { seatId: string; status: string }[]
+    >();
+    const { rows: seats } = await pool.query<{ seat_id: string; status: string }>(
+      'SELECT seat_id, status FROM seats WHERE event_id = $1',
+      [eventId],
+    );
+    const expected = new Map(
+      seats.map((seat) => [seat.seat_id, seat.status === 'releasing' ? 'held' : seat.status]),
+    );
+    expect(map.filter((seat) => expected.get(seat.seatId) !== seat.status)).toEqual([]);
+  }, 120_000);
 });

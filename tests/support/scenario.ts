@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { HoldResponse, MeResponse, WaitlistEntryResponse } from '@seat-booking/contracts';
 import type { Pool } from 'pg';
@@ -112,5 +113,61 @@ export async function withWorkersStopped<T>(pool: Pool, work: () => Promise<T>):
     return await work();
   } finally {
     startWorkers();
+  }
+}
+
+/**
+ * Starts one more real worker process from the test-only `worker-fault` service (Compose profile
+ * `fault-injection`), with extra environment such as WORKER_FAULT_POINT. Returns the container.
+ */
+export function startTestWorker(environment: Record<string, string>): string {
+  const container = `worker-test-${randomUUID().slice(0, 8)}`;
+  const variables = Object.entries(environment).flatMap(([name, value]) => [
+    '-e',
+    `${name}=${value}`,
+  ]);
+  compose(
+    '--profile',
+    'fault-injection',
+    'run',
+    '-d',
+    '--no-deps',
+    '--name',
+    container,
+    ...variables,
+    'worker-fault',
+  );
+  return container;
+}
+
+/** The structured events (the `message` of each JSON log line) a worker container has logged. */
+export function workerEvents(container: string): Record<string, unknown>[] {
+  return docker('logs', container)
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => (JSON.parse(line) as { message?: unknown }).message)
+    .filter(
+      (message): message is Record<string, unknown> =>
+        typeof message === 'object' && message !== null,
+    );
+}
+
+/** True if another transaction holds a lock on the rows `query` selects (tested with NOWAIT). */
+export async function lockedElsewhere(
+  pool: Pool,
+  query: string,
+  params: unknown[],
+): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`${query} FOR NO KEY UPDATE NOWAIT`, params);
+    return false;
+  } catch (error) {
+    if ((error as { code?: string }).code === '55P03') return true;
+    throw error;
+  } finally {
+    await client.query('ROLLBACK');
+    client.release();
   }
 }

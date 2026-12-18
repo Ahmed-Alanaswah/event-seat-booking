@@ -284,7 +284,16 @@ describe('worker operation', () => {
     const container = compose('ps', '-a', '-q', 'worker-1').trim();
     // 143: after closing, Nest re-raises SIGTERM so the exit status still names the signal.
     expect(docker('inspect', '-f', '{{.State.ExitCode}}', container).trim()).toBe('143');
-    expect(compose('logs', 'worker-1', '--since', since)).toContain('Stopped');
+    const events = compose('logs', '--no-log-prefix', 'worker-1', '--since', since)
+      .split('\n')
+      .filter((line) => line.startsWith('{'))
+      .map(
+        (line) => (JSON.parse(line) as { message: { event?: string; signal?: string } }).message,
+      );
+    expect(events.map((event) => event.event)).toEqual(
+      expect.arrayContaining(['worker_stopping', 'worker_stopped']) as unknown,
+    );
+    expect(events.find((event) => event.event === 'worker_stopped')?.signal).toBe('SIGTERM');
 
     startWorkers();
     const user = newUser();

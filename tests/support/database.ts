@@ -165,6 +165,27 @@ export async function auditConsistency(pool: Pool, eventId?: string): Promise<st
     'user with more than one active hold': `
       SELECT event_id, user_id FROM holds WHERE status = 'active' ${scope}
       GROUP BY event_id, user_id HAVING count(*) > 1`,
+    // The schema accepts these; the application must not produce them.
+    'hold without any seat': `
+      SELECT hold.id FROM holds AS hold
+      WHERE NOT EXISTS (SELECT 1 FROM hold_seats WHERE hold_id = hold.id)
+        ${scope.replace('event_id', 'hold.event_id')}`,
+    'releasing seat that belongs to a hold': `
+      SELECT seat_id FROM seats WHERE status = 'releasing' AND hold_id IS NOT NULL ${scope}`,
+    'offered entry without exactly one offer, or an offer for an entry that is not offered': `
+      SELECT entry.id FROM waitlist_entries AS entry
+      LEFT JOIN holds AS offer ON offer.waitlist_entry_id = entry.id
+      WHERE true ${scope.replace('event_id', 'entry.event_id')}
+      GROUP BY entry.id, entry.status
+      HAVING (entry.status = 'offered') <> (count(offer.id) = 1) OR count(offer.id) > 1`,
+    'offer whose seats do not match its entry (count or section)': `
+      SELECT offer.id FROM holds AS offer
+      JOIN waitlist_entries AS entry ON entry.id = offer.waitlist_entry_id
+      JOIN hold_seats AS claim ON claim.hold_id = offer.id
+      JOIN seats AS seat ON seat.event_id = claim.event_id AND seat.seat_id = claim.seat_id
+      WHERE true ${scope.replace('event_id', 'offer.event_id')}
+      GROUP BY offer.id, entry.seat_count, entry.section
+      HAVING count(*) <> entry.seat_count OR bool_or(seat.section <> entry.section)`,
   };
   const problems: string[] = [];
   for (const [name, query] of Object.entries(checks)) {

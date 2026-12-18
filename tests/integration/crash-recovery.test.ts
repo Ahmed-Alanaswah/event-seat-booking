@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cancel, newUser } from '../support/api.js';
 import {
@@ -9,14 +8,16 @@ import {
 } from '../support/database.js';
 import {
   bookAllBut,
-  compose,
   docker,
   entryState,
   holdOrFail,
   joinOrFail,
+  lockedElsewhere,
   releasingSeats,
+  startTestWorker,
   startWorkers,
   stopWorkers,
+  workerEvents,
   workersIdle,
 } from '../support/scenario.js';
 import { createPool } from '../support/stack.js';
@@ -48,21 +49,14 @@ afterAll(async () => {
 
 /** Starts the real worker program with a fault point, and waits until it stops there. */
 async function startFaultWorker(point: string): Promise<void> {
-  faultWorker = `worker-fault-${randomUUID().slice(0, 8)}`;
-  compose(
-    '--profile',
-    'fault-injection',
-    'run',
-    '-d',
-    '--no-deps',
-    '--name',
-    faultWorker,
-    '-e',
-    `WORKER_FAULT_POINT=${point}`,
-    'worker-fault',
-  );
+  faultWorker = startTestWorker({ WORKER_FAULT_POINT: point });
   await waitFor(
-    () => Promise.resolve(docker('logs', faultWorker!).includes(`Fault point reached: ${point}`)),
+    () =>
+      Promise.resolve(
+        workerEvents(faultWorker!).some(
+          (line) => line.event === 'fault_point_reached' && line.point === point,
+        ),
+      ),
     `the fault worker to reach ${point}`,
     30_000,
   );
@@ -77,24 +71,11 @@ async function faultTransactions(): Promise<string[]> {
   return rows.map((row) => row.state);
 }
 
-/** True if another transaction holds the row lock: proves the paused worker is on this test's row. */
-async function lockedElsewhere(query: string, params: unknown[]): Promise<boolean> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`${query} FOR NO KEY UPDATE NOWAIT`, params);
-    return false;
-  } catch (error) {
-    if ((error as { code?: string }).code === '55P03') return true;
-    throw error;
-  } finally {
-    await client.query('ROLLBACK');
-    client.release();
-  }
-}
-
 const sectionLocked = (eventId: string, section: string) =>
-  lockedElsewhere('SELECT 1 FROM sections WHERE event_id = $1 AND code = $2', [eventId, section]);
+  lockedElsewhere(pool, 'SELECT 1 FROM sections WHERE event_id = $1 AND code = $2', [
+    eventId,
+    section,
+  ]);
 
 /** SIGKILL, then waits until PostgreSQL has dropped the dead process's connections. */
 async function killFaultWorker(): Promise<void> {
@@ -234,7 +215,9 @@ describe('R10: expiry worker killed mid-transaction', () => {
     await startFaultWorker('expiry-after-first-write');
     expect(await faultTransactions()).toEqual(['idle in transaction']);
     // Paused on this hold: its row carries the uncommitted end, and its sections are locked.
-    expect(await lockedElsewhere('SELECT 1 FROM holds WHERE id = $1', [created.holdId])).toBe(true);
+    expect(await lockedElsewhere(pool, 'SELECT 1 FROM holds WHERE id = $1', [created.holdId])).toBe(
+      true,
+    );
     expect(await sectionLocked(eventId, 'A')).toBe(true);
     expect(await sectionLocked(eventId, 'B')).toBe(true);
     await killFaultWorker();
