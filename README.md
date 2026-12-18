@@ -122,6 +122,32 @@ test event.
 
 Details, and what was checked in the browser: [docs/architecture/frontend.md](docs/architecture/frontend.md).
 
+### Screenshots
+
+Captured in Chrome with an isolated preview event and sample bookings.
+
+![Desktop seat map with two seats selected](docs/screenshots/desktop.png)
+
+<details>
+<summary>Mobile hold and confirmation</summary>
+
+![Mobile seat map with an active hold countdown and confirmation button](docs/screenshots/mobile.png)
+
+</details>
+
+<details>
+<summary>Arabic right-to-left layout</summary>
+
+![Arabic booking page with mirrored seat order and left-to-right seat IDs](docs/screenshots/arabic-rtl.png)
+
+</details>
+
+<details>
+<summary>Dark mode</summary>
+
+![Dark-mode seat map with selected, held and booked seats](docs/screenshots/dark-mode.png)
+
+</details>
 
 ## Assumptions
 
