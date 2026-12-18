@@ -4,10 +4,10 @@ Sells 500 seats for one event, to many people at once, without ever selling a se
 People hold seats for 10 minutes, then confirm them or lose them. Released seats go to a
 waitlist before they go back on sale.
 
-> **Status:** booking engine done (phase 3 of 8). The API holds, confirms and cancels seats, with
-> the rate limit and idempotency keys; tests T1, T4 and T5 pass. Not built yet: the workers that
-> expire holds and serve the waitlist (tests T2 and T3), the waitlist endpoints, and the
-> interactive page.
+> **Status:** workers done (phase 4 of 8). The API holds, confirms and cancels seats, with the
+> rate limit and idempotency keys, and runs the waitlist. Two workers expire holds, offer released
+> seats to the waitlist and clean up old idempotency keys. Tests T1 to T5 pass. Not built yet:
+> the interactive page.
 
 ## Run it
 
@@ -35,9 +35,12 @@ You need Node.js 24 or newer, and the stack running.
 `npm test` runs the unit tests, then the integration tests against the real PostgreSQL, Redis
 and containers. `npm run lint`, `npm run typecheck` and `npm run build` check the code.
 
-The integration tests include the required T1, T4 and T5 (`tests/integration/mandatory.test.ts`).
-One file, `resilience.test.ts`, kills `api-1` and stops Redis on purpose, then waits for both to
-come back. Each test file creates its own event and random user ids, so the demo event is left
+The integration tests include the required T1, T4 and T5 (`tests/integration/mandatory.test.ts`),
+T2 (`workers.test.ts`) and T3 (`crash-recovery.test.ts`). Some files change the stack on
+purpose and always restore it: `resilience.test.ts` kills `api-1` and stops Redis;
+`workers.test.ts`, `waitlist.test.ts` and `crash-recovery.test.ts` stop and restart the
+workers, and the last one starts a worker built to stop at a fault point, then kills it with
+SIGKILL (see "Fault injection" in [coordination.md](docs/architecture/coordination.md)). Each test file creates its own event and random user ids, so the demo event is left
 alone. When a file passes its consistency audit, it deletes its events and its users' idempotency
 keys, and nothing else; it refuses to delete the demo event or any event it did not create. A
 file that fails its audit leaves its data for inspection.
@@ -64,7 +67,9 @@ browser ──► web (Next.js) :3000
 Dependencies point one way, and lint rules check it: modules use `platform`, `platform` never
 uses modules, and the web app reaches the server only through the API and the contracts.
 
-PostgreSQL decides who owns a seat. Redis only counts requests for the rate limit.
+PostgreSQL decides who owns a seat. Redis only counts requests for the rate limit. The workers
+keep no state of their own: their pending work is rows in PostgreSQL, so either can stop, crash
+or restart at any time.
 
 ## API
 
@@ -78,10 +83,17 @@ Every request needs an `X-User-Id` header, except `/health`. Errors look like
 | `POST /events/:eventId/holds` `{"seatIds": [...]}` | 201 | 1 to 6 seats, all or none. Rate-limited; optional `Idempotency-Key` |
 | `POST /holds/:holdId/confirm` | 200 | Optional `Idempotency-Key` |
 | `DELETE /holds/:holdId` | 204 | |
+| `POST /events/:eventId/waitlist` `{"section": "A", "count": 2}` | 201 | 1 to 6 seats. Returns the entry and its position; 409 `ALREADY_ON_WAITLIST` if you already wait in that section |
+| `DELETE /waitlist/:entryId` | 204 | Only a `waiting` entry; an offered or cancelled one is 409 `WAITLIST_ENTRY_NOT_WAITING` |
 | `GET /me?eventId=` | 200 | Your active hold, bookings and waitlist entries, and the server time. `eventId` defaults to the demo event |
 | `GET /health` | 200 | `ok` or `degraded`, per connection |
 
-Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
+Someone else's hold answers 404 `HOLD_NOT_FOUND`, and someone else's waitlist entry 404
+`WAITLIST_ENTRY_NOT_FOUND`, so ids reveal nothing.
+
+A waitlist offer is an ordinary 10-minute hold, marked `fromWaitlist` in `GET /me`; confirm or
+cancel it like any other. An offer that runs out passes its seats on to the next entry; the
+entry it was made for stays `offered` and is not served again.
 
 ## Assumptions
 
@@ -92,8 +104,15 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
   replaying the 429 for 24 hours would make its `Retry-After` wrong.
 - **Waitlist and active holds.** A waiting user who already has an active hold is skipped, keeps
   their place, and is considered again at the next release in that section.
-- **Cancelled seats** become free at once, unless someone is waiting in that section. Then they
-  stay reserved, and show as "held", until a worker has served the waitlist.
+- **Released seats** (a hold cancelled or expired) become free at once, unless someone is
+  waiting in that section. Then they, and every other free seat of the section, are reserved for
+  the waitlist and show as "held" until a worker has served it, normally within a second. An
+  entry may need released and already-free seats together, so reserving only the released ones
+  would let an ordinary hold take the rest first.
+- **Waitlist order.** The earliest entry that fits gets the seats. An earlier entry that wants
+  more seats than were released keeps its place. Seats next to each other in one row are
+  preferred; if no row has enough, the offer uses the first seats by row and number. Joining
+  does not trigger an offer: while seats are plainly free, you can hold them directly.
 - **`X-User-Id` is UTF-8**, so names can be in Arabic. Plain ASCII ids work as usual. The id is
   exactly the decoded text: only the spaces and tabs that HTTP itself strips are removed, and
   there is no Unicode normalization, so "é" typed as one code point and as "e" plus an accent are
@@ -122,9 +141,10 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
 
 ## Known limitations
 
-- **Expired holds stay visible until a worker runs.** Phase 4 adds the workers. Until then, another
-  user's hold past its deadline keeps its seats shown as "held". Your own is expired at once when
-  you hold seats again.
+- **Expiry is not instant.** A worker expires an overdue hold within about a second of its
+  deadline (250 ms polling). Until then its seats show as "held", but it can no longer be
+  confirmed or cancelled. With both workers stopped, nothing expires, though a user who holds
+  seats again still has their own overdue hold expired at once.
 - **nginx can take up to about 12 seconds** to send traffic to a restarted API instance again. Its
   DNS cache is short (2 s) but not zero; until it refreshes, every request goes to the other one.
 - **Retried transactions.** A statement waits at most 2 seconds for a lock
@@ -135,8 +155,11 @@ Someone else's hold answers 404 `HOLD_NOT_FOUND`, so hold ids reveal nothing.
   but trusts the API for some rules, such as recorded times being the database clock and a hold
   having at least one seat. See "Enforced by the application only" in
   [coordination.md](docs/architecture/coordination.md).
-- **Expired idempotency keys are not deleted yet.** A key older than 24 hours is taken over when
-  reused, but old rows stay. Bounded cleanup belongs to the Phase 4 workers.
+- **Idempotency keys** are deleted by the workers about a minute after they turn 24 hours old, up
+  to 5,000 per minute per worker. A key reused after 24 hours is taken over even if it has not
+  been deleted yet.
+- **Waitlist offers are made one per transaction.** A release that serves many entries takes one
+  short pass per entry, up to 10 per section per loop of each worker.
 
 ## Where the AI was wrong
 

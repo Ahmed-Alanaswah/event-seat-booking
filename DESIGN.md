@@ -31,6 +31,21 @@ different sections run in parallel. Test T1 (200 users, one seat, two API instan
 exactly one 201 and 199 409s, and a deliberately removed section lock makes it fail, with
 500 errors from the unique index.
 
+## Workers and the waitlist
+
+Two identical workers poll PostgreSQL every 250 ms. There is no queue: the pending work *is* the
+data. An overdue hold is a row with `status = 'active'` past `expires_at`; a release waiting for
+the waitlist is a section with `releasing` seats. Each unit of work is one transaction under the
+same section locks as the API, and every change is conditional (an active hold, a waiting entry,
+a releasing seat), so two workers, or a worker restarted after a crash, can attempt the same work
+but its effect happens once. A crash before commit is rolled back by PostgreSQL; T3 kills a real
+worker inside that window and checks that the restarted workers make exactly one offer.
+
+When a section with waiting entries releases seats, its free seats are reserved too, as
+`releasing`. The first fitting entry may need seats that were already free, and reserving them at
+release time is what stops an ordinary hold taking them before a worker runs. A pass that finds
+no fitting entry frees them again, so nothing stays blocked.
+
 ## What breaks first at 50,000 seats and 200,000 people
 
 *Reasoning only; the load test in phase 6 will measure the current limits.*
@@ -68,6 +83,10 @@ PostgreSQL: a crash or timeout between taking the Redis lock and committing leav
 disagreeing, and a lock that expires while its holder is paused lets two writers in. The database
 would still need its own guarantees, so Redis would add a second source of truth without removing
 the first.
+
+**A job queue for the workers** (BullMQ on Redis). A job would be a second record of work the
+database already records, and could be lost or duplicated relative to it. Polling indexed rows
+costs a few cheap queries a second.
 
 **One lock for the whole event.** Simpler still, but every hold in the venue would queue on one
 row. Section locks keep the same reasoning with five independent queues.

@@ -185,6 +185,25 @@ That was a deliberate test mutation, not an AI mistake. Codex reviewed it withou
 - **Verified:** the full run left the count of test events at 25, and the demonstration event
   unchanged (same checksum of all 500 seats).
 
+## Phase 4: workers
+
+Session: Claude Code `0ad7b548-02a0-4273-97fb-0b805bf4f8c1`.
+
+### 12. A documented crash point was never reached
+
+- **Wrong behaviour:** `allocation-after-commit` was listed in `FAULT_POINTS` and in
+  coordination.md, but the allocator never called it, so a worker started with it ran normally.
+  The crash after a commit, which the brief requires, could not be tested.
+- **Found by:** the T3 test for that point, first run: "Timed out waiting for the fault worker to
+  reach allocation-after-commit".
+- **Root cause:** the AI wired the three points inside transactions and missed the one that
+  belongs after `TransactionRunner.run` returns.
+- **Correction:** `OfferAllocator.runPass` reaches `allocation-after-commit` after a committed
+  offer, outside the transaction.
+- **Verified:** `crash-recovery.test.ts`, "after a commit, before the rest of the work", passes:
+  the worker stops with no open transaction and the section unlocked, the first offer survives
+  the SIGKILL, and the restarted workers serve the second entry from the remaining seat.
+
 ## Checks that failed for other reasons
 
 - **Worker crash check, first attempt (phase 2).** The command aimed at the wrong process id, and
@@ -207,3 +226,14 @@ That was a deliberate test mutation, not an AI mistake. Codex reviewed it withou
   not empty. The assertion now checks that the other user's active hold is never the owner's.
 - **Lint, same session.** Three errors in the new tests (an untyped query result, and `async`
   functions without `await`). Fixed in the tests; no rule was relaxed.
+- **T2 deadline test, first run (phase 4).** The test moved a hold's deadline with two
+  `clock_timestamp()` calls in one statement, which return different instants, so PostgreSQL
+  refused the row with `holds_last_ten_minutes`. The test now reads the clock once. The
+  constraint did its job; the server was not involved.
+- **Graceful shutdown test, first run (phase 4).** The AI expected exit code 0 after
+  `docker compose stop`. The worker logged `Stopped` and exited well inside the grace period,
+  but with 143, because Nest re-raises SIGTERM after its shutdown hooks. The test now requires
+  143, the `Stopped` line and a stop under 10 seconds; 137 (SIGKILL after the grace period) would
+  fail it. Documented in coordination.md.
+- **Test code, phase 4.** A missing type annotation (`tsc`) and an `async` callback without
+  `await` (ESLint), both in the new tests. Fixed; no rule was relaxed.
