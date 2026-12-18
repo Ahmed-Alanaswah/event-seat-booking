@@ -89,7 +89,9 @@
     ::before,
     ::after {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
     }
   }
 }
@@ -101,4 +103,280 @@
     transparent 0 3px,
     color-mix(in srgb, var(--seat-held-line) 45%, transparent) 3px 5px
   );
+}
+
+/*
+ * Seat sizes follow the width of the map itself (container queries), so the five sections fill
+ * one, two or three columns without overflowing, beside the booking panel or not.
+ */
+:root {
+  --seat-gap: 3px;
+  --section-gap: 2rem;
+}
+
+@layer components {
+  .seat-map-sections {
+    container-type: inline-size;
+  }
+
+  .seat-grid {
+    --seat-size: clamp(18px, calc((100cqi - 1rem - 1px) / 10 - var(--seat-gap)), 28px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--seat-gap);
+  }
+
+  @container (min-width: 560px) {
+    .seat-grid {
+      --seat-size: clamp(
+        18px,
+        calc((100cqi - 2rem - var(--section-gap) - 2px) / 20 - var(--seat-gap)),
+        26px
+      );
+    }
+  }
+
+  @container (min-width: 780px) {
+    .seat-grid {
+      --seat-size: clamp(
+        18px,
+        calc((100cqi - 3rem - 2 * var(--section-gap) - 3px) / 30 - var(--seat-gap)),
+        26px
+      );
+    }
+  }
+
+  .seat {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--seat-size);
+    height: var(--seat-size);
+    border-width: 1.5px;
+    border-radius: var(--radius-seat);
+    transition:
+      transform 140ms ease-out,
+      box-shadow 140ms ease-out,
+      background-color 200ms ease-out,
+      border-color 200ms ease-out;
+  }
+
+  .seat-interactive {
+    cursor: pointer;
+  }
+
+  .seat-interactive:hover {
+    transform: scale(1.12);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+
+  .seat-interactive:active {
+    transform: scale(0.94);
+  }
+
+  .seat:focus-visible {
+    outline-offset: 1px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .seat-glyph {
+    display: flex;
+    animation: seat-pop 200ms ease-out;
+  }
+
+  .seat-flagged {
+    box-shadow: 0 0 0 2px var(--danger);
+    animation: seat-shake 360ms ease-in-out;
+  }
+
+  /* The stage: a shallow arc of light at the front of the venue. */
+  .stage {
+    color: var(--ink-muted);
+    border-radius: 0 0 50% 50% / 0 0 100% 100%;
+    background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--primary) 18%, var(--surface-sunken)),
+      var(--surface-sunken)
+    );
+    border-bottom: 3px solid color-mix(in srgb, var(--primary) 55%, var(--line));
+  }
+
+  .hero-glow {
+    background-image:
+      radial-gradient(
+        60rem 22rem at 100% -20%,
+        color-mix(in srgb, var(--primary) 16%, transparent),
+        transparent 70%
+      ),
+      radial-gradient(
+        30rem 16rem at 0% 120%,
+        color-mix(in srgb, var(--primary) 8%, transparent),
+        transparent 70%
+      );
+  }
+
+  [dir='rtl'] .hero-glow {
+    background-position-x: right;
+    background-image:
+      radial-gradient(
+        60rem 22rem at 0% -20%,
+        color-mix(in srgb, var(--primary) 16%, transparent),
+        transparent 70%
+      ),
+      radial-gradient(
+        30rem 16rem at 100% 120%,
+        color-mix(in srgb, var(--primary) 8%, transparent),
+        transparent 70%
+      );
+  }
+
+  .brand-mark {
+    width: 1.375rem;
+    height: 1.375rem;
+    border-radius: 9999px;
+    background:
+      radial-gradient(circle at 68% 32%, var(--surface) 0 38%, transparent 40%), var(--primary);
+  }
+
+  .skeleton {
+    border-radius: var(--radius-control);
+    background: linear-gradient(
+      90deg,
+      var(--surface-sunken) 0%,
+      color-mix(in srgb, var(--surface-sunken) 55%, var(--surface)) 50%,
+      var(--surface-sunken) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+
+  .field {
+    min-height: 2.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--ink);
+    padding-inline: 0.875rem;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
+  }
+
+  .field:hover {
+    border-color: color-mix(in srgb, var(--ink-muted) 60%, var(--line));
+  }
+
+  .field:focus-visible {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+
+  .field[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+
+  .stepper {
+    display: flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    cursor: pointer;
+    transition: background-color 150ms;
+  }
+
+  .stepper:hover:not(:disabled) {
+    background: var(--surface-sunken);
+  }
+
+  .stepper:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .dialog::backdrop {
+    background: rgb(8 12 20 / 0.55);
+    backdrop-filter: blur(3px);
+  }
+
+  .dialog[open] {
+    animation: rise 200ms ease-out;
+  }
+
+  /* Opaque tints: on phones notices float above the page. */
+  .tint-danger {
+    background: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  }
+
+  .tint-success {
+    background: color-mix(in srgb, var(--success) 9%, var(--surface));
+  }
+
+  .live-dot {
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  .panel-enter,
+  .notice-enter {
+    animation: rise 240ms ease-out;
+  }
+
+  .chip-enter {
+    animation: seat-pop 180ms ease-out;
+  }
+
+  .bar-enter {
+    animation: slide-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes seat-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+
+@keyframes seat-shake {
+  20%,
+  60% {
+    transform: translateX(-2px);
+  }
+  40%,
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
 }

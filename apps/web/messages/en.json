@@ -3,7 +3,7 @@
     "title": "Summer Concert: choose your seats",
     "description": "Hold seats for 10 minutes, confirm your booking or join the waitlist.",
     "brand": "Open-air Night",
-    "skipToMap": "Skip to the seat map"
+    "skipToContent": "Skip to main content"
   },
   "preferences": {
     "language": "Language",
@@ -12,14 +12,59 @@
     "dark": "Dark",
     "system": "System"
   },
+  "welcome": {
+    "eyebrow": "Open-air Night presents",
+    "title": "Find your place under the stars",
+    "body": "Pick your seats on the live map. Everyone sees changes within a second, so what you see is what is free.",
+    "stepChoose": "Choose up to {max} seats",
+    "stepHold": "We hold them for 10 minutes",
+    "stepConfirm": "Confirm, or join the waitlist",
+    "formTitle": "Who is booking?",
+    "formBody": "No account needed. Your name keeps your seats and bookings together.",
+    "submit": "Continue to seats"
+  },
+  "identity": {
+    "label": "Your name",
+    "placeholder": "For example Layla",
+    "hint": "Kept only in this browser and sent with each request.",
+    "problem": {
+      "empty": "Enter a name.",
+      "too_long": "Use at most {max} characters.",
+      "invalid_characters": "Remove control characters from the name.",
+      "surrounding_whitespace": "Remove spaces from the start and end of the name."
+    },
+    "signedInAs": "Booking as",
+    "switchTitle": "Switch name",
+    "switchBody": "Each name has its own holds, waitlist entries and bookings.",
+    "current": "Now booking as",
+    "switch": "Switch",
+    "forget": "Forget this name",
+    "close": "Close"
+  },
   "event": {
-    "name": "Summer Concert"
+    "eyebrow": "Live seat selection",
+    "yourTimeZone": "Shown in your time zone, {zone}. The venue's local time is in brackets.",
+    "available": "Available now",
+    "availableCount": "{free} of {total} seats",
+    "holdLabel": "Hold time",
+    "holdValue": "{minutes} minutes to confirm",
+    "limitLabel": "Per booking",
+    "limitValue": "Up to {max} seats",
+    "loadFailed": "The event could not be loaded."
   },
   "map": {
     "heading": "Seat map",
     "stage": "Stage",
     "section": "Section {code}",
-    "preparing": "Seats appear here when booking opens."
+    "freeCount": "{count, plural, =0 {Full} one {# free} other {# free}}",
+    "fullJoinWaitlist": "Full · Join waitlist",
+    "row": "Row {row}",
+    "seatLabel": "{seat}, {state}",
+    "keyboardHelp": "Use the arrow keys to move between seats, Home and End to jump to the ends of a row, and Enter or Space to select a seat. Tab moves to the next section.",
+    "loadFailed": "The seat map could not be loaded. It will keep trying.",
+    "lockedHint": "Confirm or cancel your hold before choosing other seats.",
+    "live": "Live",
+    "reconnecting": "Reconnecting…"
   },
   "seatState": {
     "legend": "Seat status",
@@ -27,11 +72,137 @@
     "selected": "Selected",
     "held": "Held",
     "booked": "Booked",
-    "mine": "Yours"
+    "mine": "Your hold",
+    "owned": "Your booking"
   },
   "booking": {
     "heading": "Your selection",
     "emptyTitle": "No seats selected",
-    "emptyBody": "Choose up to {max, plural, one {# seat} other {# seats}}. We hold them for 10 minutes while you decide."
+    "emptyBody": "Choose up to {max, plural, one {# seat} other {# seats}} on the map. We hold them for 10 minutes while you decide.",
+    "selectedCount": "{count} of {max}",
+    "selectedShort": "{count, plural, one {# seat selected} other {# seats selected}}",
+    "remove": "Remove seat {seat}",
+    "clear": "Clear selection",
+    "hold": "{count, plural, one {Hold # seat} other {Hold # seats}}",
+    "holdWait": "Try again in {seconds} s",
+    "holdNote": "Seats are yours for 10 minutes once held. Nobody else can take them.",
+    "quickActions": "Booking actions",
+    "holdLeft": "Hold ends in",
+    "offerLeft": "Offer ends in",
+    "details": "Details"
+  },
+  "hold": {
+    "title": "Your seats are on hold",
+    "body": "{count, plural, one {Confirm your seat before the timer runs out.} other {Confirm your # seats before the timer runs out.}}",
+    "offerTitle": "Seats offered to you",
+    "offerBody": "{count, plural, one {A seat came free for your waitlist entry. It is held for you.} other {# seats came free for your waitlist entry. They are held for you.}}",
+    "offerBanner": "Good news: seats from the waitlist are held for you",
+    "reviewOffer": "Review offer",
+    "timeLeft": "{time} left",
+    "left": "left to confirm",
+    "expiring": "Time is up",
+    "oneMinuteWarning": "One minute left to confirm your seats.",
+    "confirm": "Confirm booking",
+    "cancel": "Cancel hold",
+    "decline": "Decline offer"
+  },
+  "waitlist": {
+    "heading": "Waitlist",
+    "intro": "Sold out where you want to sit? Wait for seats in one section. When seats are released, the first person in line whose group fits gets them, held for 10 minutes.",
+    "entry": "Section {section} · {count, plural, one {# seat} other {# seats}}",
+    "position": "Number {position} in line",
+    "offered": "Seats were offered from this entry",
+    "leave": "Leave",
+    "sectionLabel": "Section",
+    "sectionJoined": "{section} (waiting)",
+    "countLabel": "Seats",
+    "fewer": "Fewer seats",
+    "more": "More seats",
+    "join": "{count, plural, one {Join waitlist for # seat} other {Join waitlist for # seats}}",
+    "alreadyWaiting": "You are waiting in this section"
+  },
+  "history": {
+    "heading": "Your bookings",
+    "total": "{count, plural, one {# seat} other {# seats}} in total",
+    "empty": "Confirmed seats appear here. Bookings never expire.",
+    "booking": "Booking {number}",
+    "reference": "Reference"
+  },
+  "feedback": {
+    "dismiss": "Dismiss",
+    "failed": {
+      "hold": "Your seats were not held",
+      "confirm": "Your booking was not confirmed",
+      "cancel": "Your hold was not cancelled",
+      "join": "You did not join the waitlist",
+      "leave": "You are still on the waitlist"
+    },
+    "retry": {
+      "wait": "You can try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "ready": "You can try again now."
+    },
+    "held": {
+      "title": "Seats held for 10 minutes",
+      "body": "{seats} {count, plural, one {is yours until the timer runs out.} other {are yours until the timer runs out.}}"
+    },
+    "confirmed": {
+      "title": "Booking confirmed",
+      "body": "{seats} {count, plural, one {is booked for you. Enjoy the show!} other {are booked for you. Enjoy the show!}}"
+    },
+    "cancelled": {
+      "title": "Hold cancelled",
+      "body": "{seats} {count, plural, one {is available to others again.} other {are available to others again.}}"
+    },
+    "expired": {
+      "title": "Your hold expired",
+      "body": "The 10 minutes ran out, so {seats} {count, plural, one {was released.} other {were released.}}"
+    },
+    "offerArrived": {
+      "title": "Seats offered from the waitlist",
+      "body": "{seats} {count, plural, one {is held for you. Confirm within 10 minutes.} other {are held for you. Confirm within 10 minutes.}}"
+    },
+    "offerExpired": {
+      "title": "Your offer expired",
+      "body": "The 10 minutes ran out, so {seats} went to the next person in line or back on sale."
+    },
+    "offerCancelled": {
+      "title": "Offer declined",
+      "body": "{seats} went to the next person in line or back on sale."
+    },
+    "seatsTaken": {
+      "title": "Someone else took a seat you picked",
+      "body": "{seats} {count, plural, one {is no longer available and was removed from your selection.} other {are no longer available and were removed from your selection.}}"
+    },
+    "limit": {
+      "title": "Six seats at most",
+      "body": "One hold can have up to six seats. Remove one to choose another."
+    },
+    "joined": {
+      "title": "You joined the waitlist",
+      "body": "Section {section}, {count, plural, one {# seat} other {# seats}}. You are number {position} in line."
+    },
+    "left": {
+      "title": "You left the waitlist",
+      "body": "You are no longer waiting in that section."
+    }
+  },
+  "errors": {
+    "INVALID_REQUEST": "The request was not valid. Refresh the page and try again.",
+    "SEAT_UNAVAILABLE": "Not all seats were free: {seats} just went to someone else. Nothing was held, so choose other seats and try again.",
+    "ACTIVE_HOLD_EXISTS": "You already have seats on hold. Confirm or cancel them before holding more.",
+    "IDEMPOTENCY_KEY_REUSED": "This request was already sent with different details. Please try again.",
+    "RATE_LIMITED": "You have sent too many hold requests. Each name can send 10 a minute.",
+    "HOLD_NOT_FOUND": "This hold no longer exists for your name.",
+    "HOLD_EXPIRED": "The 10 minutes ran out before the confirmation arrived, so the seats were released.",
+    "HOLD_NOT_ACTIVE": "This hold was already confirmed or cancelled.",
+    "ALREADY_ON_WAITLIST": "You are already waiting in this section. Leave that entry first to change it.",
+    "NOT_FOUND": "We could not find what you asked for.",
+    "EVENT_NOT_FOUND": "This event does not exist.",
+    "WAITLIST_ENTRY_NOT_FOUND": "This waitlist entry no longer exists.",
+    "WAITLIST_ENTRY_NOT_WAITING": "Seats were already offered from this entry, so it can no longer be left.",
+    "SERVICE_UNAVAILABLE": "The booking service is very busy right now, and nothing was changed.",
+    "INTERNAL_ERROR": "Something went wrong on our side. Please try again.",
+    "NETWORK": "The booking service could not be reached. Check your connection; trying again is safe and will not book twice.",
+    "UNKNOWN": "Something unexpected happened. Please try again."
   }
 }

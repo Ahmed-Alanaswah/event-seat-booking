@@ -11,6 +11,7 @@ import { cookies } from 'next/headers';
 import type { ReactNode } from 'react';
 import { directionOf } from '@/i18n/locales';
 import { parseTheme, THEME_COOKIE } from '@/lib/theme';
+import { Providers } from './providers';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('app');
@@ -23,7 +24,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang={locale} dir={directionOf(locale)} data-theme={theme}>
       <body>
-        <NextIntlClientProvider>{children}</NextIntlClientProvider>
+        <NextIntlClientProvider>
+          <Providers>{children}</Providers>
+        </NextIntlClientProvider>
       </body>
     </html>
   );
