@@ -23,14 +23,7 @@ import { eventNotFound } from '../events/events.service.js';
 import { lockSections } from '../seats/section-locks.js';
 import { releaseHoldSeats } from '../seats/seat-release.js';
 import { HoldExpiry } from './hold-expiry.js';
-import {
-  endHold,
-  findActiveHold,
-  findHoldOwner,
-  holdSeatIds,
-  MAX_OVERDUE_RESTARTS,
-  OverdueHoldFound,
-} from './hold-queries.js';
+import { endHold, findHoldOwner, MAX_OVERDUE_RESTARTS, OverdueHoldFound } from './hold-queries.js';
 
 export const holdNotFound = () => new ApiError(404, 'HOLD_NOT_FOUND', 'This hold does not exist');
 const holdNotActive = () =>
@@ -116,16 +109,20 @@ export class HoldsService {
         throw await this.whyNotActive(trx, command.holdId);
       }
       const bookingId = randomUUID();
-      await sql`
-        INSERT INTO bookings (id, hold_id, event_id, user_id)
-        VALUES (${bookingId}, ${command.holdId}, ${owner.eventId}, ${command.userId})`.execute(trx);
-      await sql`
-        UPDATE seats SET status = 'booked'
-        WHERE event_id = ${owner.eventId} AND hold_id = ${command.holdId}`.execute(trx);
-      const response: BookingResponse = {
-        bookingId,
-        seatIds: await holdSeatIds(trx, command.holdId),
-      };
+      // One statement, because the section locks are held: see insertHold.
+      const { rows } = await sql<{ seat_id: string }>`
+        WITH booking AS (
+          INSERT INTO bookings (id, hold_id, event_id, user_id)
+          VALUES (${bookingId}, ${command.holdId}, ${owner.eventId}, ${command.userId})
+        ),
+        booked AS (
+          UPDATE seats SET status = 'booked'
+          WHERE event_id = ${owner.eventId} AND hold_id = ${command.holdId}
+        )
+        SELECT seat_id FROM hold_seats WHERE hold_id = ${command.holdId} ORDER BY position`.execute(
+        trx,
+      );
+      const response: BookingResponse = { bookingId, seatIds: rows.map((row) => row.seat_id) };
       return jsonOutcome(200, response);
     });
   }
@@ -144,53 +141,46 @@ export class HoldsService {
     { eventId, userId, body }: CreateHoldCommand,
   ): Promise<HttpOutcome> {
     const { seatIds } = parseBody(createHoldRequestSchema, body);
+    await rejectWithoutLocks(trx, eventId, userId, seatIds);
     await lockSections(trx, eventId, seatIds.map(sectionOf));
 
-    const existing = await findActiveHold(trx, eventId, userId);
-    if (existing?.overdue) throw new OverdueHoldFound(existing.id);
-    if (existing) throw activeHoldExists();
-
-    const seats = await sql<{ seat_id: string; status: string }>`
-      SELECT seat_id, status FROM seats
-      WHERE event_id = ${eventId} AND seat_id = ANY(${seatIds}::text[])`.execute(trx);
-    if (seats.rows.length !== seatIds.length) {
+    // Statements under the section locks are kept few: each one is a round trip during which
+    // every request for these sections waits.
+    const state = await readHoldRequest(trx, eventId, userId, seatIds);
+    if (state.activeHold?.overdue) throw new OverdueHoldFound(state.activeHold.id);
+    if (state.activeHold) throw activeHoldExists();
+    if (state.found !== seatIds.length) {
       if (!(await eventExists(trx, eventId))) throw eventNotFound();
       throw invalidRequest('Unknown seat id');
     }
-    const taken = new Set(
-      seats.rows.filter((seat) => seat.status !== 'free').map((s) => s.seat_id),
-    );
-    if (taken.size > 0) {
-      const unavailable = seatIds.filter((seatId) => taken.has(seatId));
-      throw new ApiError(
-        409,
-        'SEAT_UNAVAILABLE',
-        `${unavailable.length === 1 ? 'Seat' : 'Seats'} ${unavailable.join(', ')} ${unavailable.length === 1 ? 'is' : 'are'} not free`,
-        { unavailable },
-      );
-    }
+    if (state.taken.length > 0) throw seatUnavailable(inRequestOrder(seatIds, state.taken));
 
     const holdId = randomUUID();
     // The unique index on active holds settles a race with the same user's request for seats in
-    // other sections: the later insert waits, then inserts nothing.
+    // other sections: the later insert waits, then inserts nothing, and so do the claims and the
+    // seat update, which take the hold from it.
     const inserted = await sql<{ expires_at: Date }>`
-      WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
-      INSERT INTO holds (id, event_id, user_id, created_at, expires_at)
-      SELECT ${holdId}, ${eventId}, ${userId}, clock.at, clock.at + interval '10 minutes' FROM clock
-      ON CONFLICT (event_id, user_id) WHERE status = 'active' DO NOTHING
-      RETURNING expires_at`.execute(trx);
+      WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at),
+      hold AS (
+        INSERT INTO holds (id, event_id, user_id, created_at, expires_at)
+        SELECT ${holdId}, ${eventId}, ${userId}, clock.at, clock.at + interval '10 minutes'
+        FROM clock
+        ON CONFLICT (event_id, user_id) WHERE status = 'active' DO NOTHING
+        RETURNING id, expires_at
+      ),
+      claims AS (
+        INSERT INTO hold_seats (hold_id, event_id, seat_id, position)
+        SELECT hold.id, ${eventId}, requested.seat_id, requested.position::smallint
+        FROM hold, unnest(${seatIds}::text[]) WITH ORDINALITY AS requested (seat_id, position)
+      ),
+      held AS (
+        UPDATE seats SET status = 'held', hold_id = hold.id
+        FROM hold
+        WHERE seats.event_id = ${eventId} AND seats.seat_id = ANY(${seatIds}::text[])
+      )
+      SELECT expires_at FROM hold`.execute(trx);
     const hold = inserted.rows[0];
     if (!hold) throw activeHoldExists();
-
-    await sql`
-      INSERT INTO hold_seats (hold_id, event_id, seat_id, position)
-      SELECT ${holdId}, ${eventId}, seat_id, position::smallint
-      FROM unnest(${seatIds}::text[]) WITH ORDINALITY AS requested (seat_id, position)`.execute(
-      trx,
-    );
-    await sql`
-      UPDATE seats SET status = 'held', hold_id = ${holdId}
-      WHERE event_id = ${eventId} AND seat_id = ANY(${seatIds}::text[])`.execute(trx);
 
     const response: HoldResponse = {
       holdId,
@@ -234,6 +224,81 @@ function confirmBodyForFingerprint(body: unknown): unknown {
     Object.keys(body).length === 0;
   return body === undefined || isEmptyObject ? null : body;
 }
+
+const seatUnavailable = (unavailable: string[]) =>
+  new ApiError(
+    409,
+    'SEAT_UNAVAILABLE',
+    `${unavailable.length === 1 ? 'Seat' : 'Seats'} ${unavailable.join(', ')} ${unavailable.length === 1 ? 'is' : 'are'} not free`,
+    { unavailable },
+  );
+
+/**
+ * Refuses, before any section lock, a hold request that is already certain to fail; see
+ * "Rejecting a hold without locks" in coordination.md. It only rejects: whatever it lets through
+ * is decided again under the locks.
+ */
+async function rejectWithoutLocks(
+  trx: DatabaseTransaction,
+  eventId: string,
+  userId: string,
+  seatIds: string[],
+): Promise<void> {
+  const state = await readHoldRequest(trx, eventId, userId, seatIds);
+  // An overdue hold must be expired first, which may free seats: the locked path does that.
+  if (state.activeHold?.overdue) return;
+  if (state.activeHold) throw activeHoldExists();
+  if (state.found === seatIds.length && state.taken.length > 0) {
+    throw seatUnavailable(inRequestOrder(seatIds, state.taken));
+  }
+}
+
+interface HoldRequestState {
+  /** The user's active hold in this event, and whether it is past its deadline. */
+  activeHold: { id: string; overdue: boolean } | undefined;
+  /** How many of the requested seats exist. */
+  found: number;
+  /** The requested seats that are not free. */
+  taken: string[];
+}
+
+/** Everything a hold request is decided on, in one statement. Locks nothing. */
+async function readHoldRequest(
+  trx: DatabaseTransaction,
+  eventId: string,
+  userId: string,
+  seatIds: string[],
+): Promise<HoldRequestState> {
+  const { rows } = await sql<{
+    activeHoldId: string | null;
+    overdue: boolean | null;
+    found: number;
+    taken: string[];
+  }>`
+    SELECT active.id AS "activeHoldId", active.overdue,
+           requested.found, requested.taken
+    FROM (
+      SELECT count(*)::int AS found,
+             coalesce(array_agg(seat_id) FILTER (WHERE status <> 'free'), '{}') AS taken
+      FROM seats
+      WHERE event_id = ${eventId} AND seat_id = ANY(${seatIds}::text[])
+    ) AS requested
+    LEFT JOIN LATERAL (
+      SELECT id, expires_at <= clock_timestamp() AS overdue FROM holds
+      WHERE event_id = ${eventId} AND user_id = ${userId} AND status = 'active'
+    ) AS active ON true`.execute(trx);
+  const row = rows[0]!;
+  return {
+    activeHold: row.activeHoldId ? { id: row.activeHoldId, overdue: row.overdue! } : undefined,
+    found: row.found,
+    taken: row.taken,
+  };
+}
+
+const inRequestOrder = (seatIds: string[], subset: string[]) => {
+  const wanted = new Set(subset);
+  return seatIds.filter((seatId) => wanted.has(seatId));
+};
 
 async function eventExists(trx: DatabaseTransaction, eventId: string): Promise<boolean> {
   const { rows } = await sql`SELECT 1 FROM events WHERE id = ${eventId}`.execute(trx);

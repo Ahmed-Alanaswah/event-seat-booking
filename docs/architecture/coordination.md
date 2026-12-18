@@ -42,6 +42,56 @@ holding those rows.
 **Finding the sections without breaking the order.** A hold's seats never change, so its
 sections can be read without a lock. The hold's *status* is read again after the locks are held.
 
+## Rejecting a hold without locks
+
+A hold request that is certain to fail changes nothing, so it does not need the section locks.
+Before locking, hold creation reads, in one unlocked statement, the user's active hold and the
+requested seats:
+
+- an active hold that is not overdue: `409 ACTIVE_HOLD_EXISTS`;
+- otherwise, if every requested seat exists and any of them is not `free`: `409 SEAT_UNAVAILABLE`;
+- anything else (all free, an overdue hold, an unknown seat or event): lock and decide as usual.
+
+The answer is correct at the moment of that read, which is a moment inside the request, so
+it is linearizable. The answer and its precedence match what the locked path would have
+returned at that moment. The read only ever *rejects*. A request it lets through is decided again under the
+locks, so a seat that was free in the unlocked read but taken by the time the locks are held
+still gets `SEAT_UNAVAILABLE`. With a key, the rejection is stored like any other 409.
+
+Why: under a burst, most hold requests ask for seats that are already gone. Measured at
+`8023b3e` during the 1,000-user load run, 32 of 40 API connections were waiting in
+PostgreSQL's lock queue at a time while about 2.5 did work. A request for seats in several
+sections holds the first sections while it waits for the others, so locked requests ran
+nearly one at a time. Nearly two thirds of the requests (775 of 1,225 in one run) ended in
+`SEAT_UNAVAILABLE`, and each of them waited its turn for the locks. Connections
+behind them waited more than the pool's 5-second checkout limit and failed. Halving the pool
+to 6 per instance did not change the drain time, because the lock, not the pool, sets the
+rate. See "Database connections" below for the checkout limit itself.
+
+**Few statements under the locks.** Every statement sent while section locks are held is a
+client round trip during which everyone else waiting for those sections waits too. Hold creation
+reads the user's active hold and the seats in one statement, and inserts the hold, its claims and
+the seat updates in one statement. A confirm books and reads the seat list in one statement
+after `endHold`. The lock order, the decisions and the clock reads are unchanged.
+
+## Database connections
+
+| Process | Pool | Count | Connections |
+|---------|------|-------|-------------|
+| API | `DATABASE_POOL_SIZE`, default 20 | 2 | 40 |
+| Worker | `DATABASE_POOL_SIZE`, default 5 | 2 | 10 |
+| Migration (exits after the seed) | 2 | 1 | 2 |
+
+That is 52 of PostgreSQL's default `max_connections` of 100, which leaves room for the test
+worker, the tests' own pools and `psql`. More API connections would not raise throughput,
+because writes are bounded by the section locks, not by connections.
+
+A request waits at most 5 seconds (`connectionTimeoutMillis`) for a pooled connection. If none
+frees up in that time, nothing has been sent to PostgreSQL. The API answers
+`503 SERVICE_UNAVAILABLE` with `Retry-After: 2`, as for a transaction that lost its lock waits,
+so the client can retry with the same Idempotency-Key. A connection that cannot be opened in
+time is answered the same way.
+
 ## Why this cannot deadlock
 
 A deadlock needs a cycle of transactions, each waiting for something another one holds.

@@ -6,12 +6,23 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { isConnectionTimeout } from '../database/database.js';
 import { TransactionContentionError } from '../database/transaction-runner.js';
 import { admissionOf, notAdmitted } from '../rate-limit/hold-rate-limiter.js';
 import { ApiError } from './api-error.js';
 
 /** Contention clears within seconds: a lock wait is capped at DATABASE_LOCK_TIMEOUT_MS. */
 const CONTENTION_RETRY_AFTER_SECONDS = 2;
+
+/** Nothing was written: every attempt was rolled back, or no connection was obtained. */
+const busy = () =>
+  new ApiError(
+    503,
+    'SERVICE_UNAVAILABLE',
+    'The seats are busy right now. Nothing was changed. Please try again.',
+    {},
+    { 'Retry-After': String(CONTENTION_RETRY_AFTER_SECONDS) },
+  );
 
 /** Turns every failure into { error: { code, message } }. */
 @Catch()
@@ -37,13 +48,13 @@ export class ApiErrorFilter implements ExceptionFilter {
       this.logger.warn(
         `${exception.message} (PostgreSQL ${cause?.code ?? 'unknown'}: ${cause?.message ?? 'no message'})`,
       );
-      return new ApiError(
-        503,
-        'SERVICE_UNAVAILABLE',
-        'The seats are busy right now. Nothing was changed. Please try again.',
-        {},
-        { 'Retry-After': String(CONTENTION_RETRY_AFTER_SECONDS) },
+      return busy();
+    }
+    if (isConnectionTimeout(exception)) {
+      this.logger.warn(
+        `No database connection within the pool timeout: ${(exception as Error).message}`,
       );
+      return busy();
     }
     // Raised by NestJS itself: no matching route, or a body that is not valid JSON.
     if (exception instanceof HttpException && exception.getStatus() < 500) {

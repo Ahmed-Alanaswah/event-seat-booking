@@ -53,12 +53,6 @@ export async function endHold(
   return rows.length === 1;
 }
 
-export async function holdSeatIds(trx: DatabaseTransaction, holdId: string): Promise<string[]> {
-  const { rows } = await sql<{ seat_id: string }>`
-    SELECT seat_id FROM hold_seats WHERE hold_id = ${holdId} ORDER BY position`.execute(trx);
-  return rows.map((row) => row.seat_id);
-}
-
 /** The user's active hold in this event, and whether it is past its deadline. */
 export async function findActiveHold(
   trx: DatabaseTransaction,

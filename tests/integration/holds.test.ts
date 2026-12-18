@@ -275,6 +275,74 @@ describe('R2: one active hold per user', () => {
   });
 });
 
+describe('rejecting a hold without waiting for section locks', () => {
+  // Well below the 2-second lock timeout: an answer this fast did not wait for the lock.
+  const FAST_MS = 1_000;
+
+  async function timed<T>(request: Promise<T>): Promise<[T, number]> {
+    const start = performance.now();
+    const result = await request;
+    return [result, performance.now() - start];
+  }
+
+  it('answers SEAT_UNAVAILABLE at once while the sections are locked', async () => {
+    await holdOk(newUser(), ['D-10-1']);
+    const lockA = await lockSection(pool, eventId, 'A');
+    const lockD = await lockSection(pool, eventId, 'D');
+    try {
+      const [result, ms] = await timed(
+        hold(eventId, newUser(), ['A-10-1', 'D-10-1'], { idempotencyKey: crypto.randomUUID() }),
+      );
+      expect(result.json()).toEqual({
+        error: { code: 'SEAT_UNAVAILABLE', message: anyString, unavailable: ['D-10-1'] },
+      });
+      expect(ms).toBeLessThan(FAST_MS);
+    } finally {
+      await lockD.release();
+      await lockA.release();
+    }
+    expect((await seatsOf(pool, eventId, ['A-10-1'])).map((s) => s.status)).toEqual(['free']);
+  });
+
+  it('answers ACTIVE_HOLD_EXISTS at once, before looking at the seats', async () => {
+    const user = newUser();
+    await holdOk(user, ['E-10-1']);
+    await holdOk(newUser(), ['B-10-2']);
+    const lock = await lockSection(pool, eventId, 'B');
+    try {
+      const [result, ms] = await timed(hold(eventId, user, ['B-10-1', 'B-10-2']));
+      expect([result.status, result.errorCode()]).toEqual([409, 'ACTIVE_HOLD_EXISTS']);
+      expect(ms).toBeLessThan(FAST_MS);
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it('still waits for the locks when the seats are free, then holds them', async () => {
+    const lock = await lockSection(pool, eventId, 'D');
+    let settled = false;
+    const pending = hold(eventId, newUser(), ['D-10-2']).finally(() => (settled = true));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(settled).toBe(false);
+    } finally {
+      await lock.release();
+    }
+    expect((await pending).status).toBe(201);
+  });
+
+  it('replays an early rejection stored under its key', async () => {
+    await holdOk(newUser(), ['C-10-1']);
+    const user = newUser();
+    const key = crypto.randomUUID();
+    const first = await hold(eventId, user, ['C-10-1'], { idempotencyKey: key });
+    const again = await hold(eventId, user, ['C-10-1'], { idempotencyKey: key });
+    expect(first.status).toBe(409);
+    expect([again.status, again.text]).toEqual([first.status, first.text]);
+    expect(await holdsOf(pool, eventId, user)).toEqual([]);
+  });
+});
+
 describe('R4 and R5: expiry decided by the database clock', () => {
   it('refuses to confirm or cancel an expired hold that no worker has processed yet', async () => {
     const user = newUser();

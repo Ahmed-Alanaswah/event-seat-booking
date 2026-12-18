@@ -10,6 +10,23 @@ export interface DatabaseOptions {
   lockTimeoutMs: number;
 }
 
+/** How long a request may wait for a pooled connection, or for a new one to open. */
+export const CONNECTION_TIMEOUT_MS = 5_000;
+
+/**
+ * The messages pg-pool gives when no connection was obtained within connectionTimeoutMillis:
+ * every pooled connection stayed busy, or a new one did not open in time. Nothing reached
+ * PostgreSQL, so the request can safely be retried. pg-pool sets no error code, so the messages
+ * are matched; a unit test pins them to the installed version.
+ */
+const CONNECTION_TIMEOUT_MESSAGES = new Set([
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+
+export const isConnectionTimeout = (error: unknown): boolean =>
+  error instanceof Error && CONNECTION_TIMEOUT_MESSAGES.has(error.message);
+
 /** The only way to reach PostgreSQL. A class, so NestJS can inject it by type. */
 export class Database extends Kysely<DatabaseSchema> {
   constructor(options: DatabaseOptions) {
@@ -17,7 +34,7 @@ export class Database extends Kysely<DatabaseSchema> {
       connectionString: options.url,
       max: options.poolSize,
       application_name: options.applicationName,
-      connectionTimeoutMillis: 5_000,
+      connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
       // A stuck transaction must not hold section locks forever.
       idle_in_transaction_session_timeout: 10_000,
       lock_timeout: options.lockTimeoutMs,
