@@ -6,7 +6,11 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { TransactionContentionError } from '../database/transaction-runner.js';
 import { ApiError } from './api-error.js';
+
+/** Contention clears within seconds: a lock wait is capped at DATABASE_LOCK_TIMEOUT_MS. */
+const CONTENTION_RETRY_AFTER_SECONDS = 2;
 
 /** Turns every failure into { error: { code, message } }. */
 @Catch()
@@ -14,17 +18,27 @@ export class ApiErrorFilter implements ExceptionFilter {
   private readonly logger = new Logger(ApiErrorFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
+    const response = host.switchToHttp().getResponse<Response>();
     const error = this.toApiError(exception);
-    host
-      .switchToHttp()
-      .getResponse<Response>()
-      .status(error.status)
-      .set(error.headers)
-      .json(error.toBody());
+    response.status(error.status).set(error.headers).json(error.toBody());
   }
 
   private toApiError(exception: unknown): ApiError {
     if (exception instanceof ApiError) return exception;
+    if (exception instanceof TransactionContentionError) {
+      // The details stay in the log: the client only needs to know it may try again.
+      const cause = exception.cause as { code?: string; message?: string } | undefined;
+      this.logger.warn(
+        `${exception.message} (PostgreSQL ${cause?.code ?? 'unknown'}: ${cause?.message ?? 'no message'})`,
+      );
+      return new ApiError(
+        503,
+        'SERVICE_UNAVAILABLE',
+        'The seats are busy right now. Nothing was changed. Please try again.',
+        {},
+        { 'Retry-After': String(CONTENTION_RETRY_AFTER_SECONDS) },
+      );
+    }
     // Raised by NestJS itself: no matching route, or a body that is not valid JSON.
     if (exception instanceof HttpException && exception.getStatus() < 500) {
       const status = exception.getStatus();
