@@ -15,6 +15,7 @@ import {
   lockSection,
   seatsOf,
 } from '../support/database.js';
+import { withWorkersStopped } from '../support/scenario.js';
 import { createPool } from '../support/stack.js';
 import { waitFor } from '../support/wait.js';
 
@@ -275,30 +276,30 @@ describe('R2: one active hold per user', () => {
 });
 
 describe('R4 and R5: expiry decided by the database clock', () => {
-  it('refuses to confirm or cancel an overdue hold, then a worker expires it', async () => {
+  it('refuses to confirm or cancel an expired hold that no worker has processed yet', async () => {
     const user = newUser();
     const created = await holdOk(user, ['A-5-1', 'A-5-2']);
-    // Holding the section lock keeps the workers out while the overdue hold is unprocessed.
-    const lock = await lockSection(pool, eventId, 'A');
-    try {
+    // With the workers stopped, the overdue hold stays unprocessed for as long as the test needs.
+    await withWorkersStopped(pool, async () => {
       await ageHold(pool, created.holdId, '10 minutes');
+
+      const confirmed = await confirm(created.holdId, user);
+      expect([confirmed.status, confirmed.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
+      const cancelled = await cancel(created.holdId, user);
+      expect([cancelled.status, cancelled.errorCode()]).toEqual([409, 'HOLD_NOT_ACTIVE']);
+
       // Not processed yet: the seats stay unavailable, even to their former holder.
       expect(await statusOf(user, 'A-5-1')).toBe('held');
       expect(await statusOf(newUser(), 'A-5-1')).toBe('held');
       expect((await me(user)).activeHold).toBeNull();
-    } finally {
-      await lock.release();
-    }
+      const other = await hold(eventId, newUser(), ['A-5-1']);
+      expect(other.errorCode()).toBe('SEAT_UNAVAILABLE');
+    });
 
-    // Refused whether or not a worker has got there first.
-    const confirmed = await confirm(created.holdId, user);
-    expect([confirmed.status, confirmed.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
-    const cancelled = await cancel(created.holdId, user);
-    expect([cancelled.status, cancelled.errorCode()]).toEqual([409, 'HOLD_NOT_ACTIVE']);
-
-    await waitFor(async () => (await statusOf(newUser(), 'A-5-1')) === 'free', 'expiry');
+    // Then a worker expires it and both seats go back on sale.
+    await waitFor(async () => (await statusOf(newUser(), 'A-5-2')) === 'free', 'expiry');
     expect(await holdsOf(pool, eventId, user)).toEqual([{ id: created.holdId, status: 'expired' }]);
-    expect(await statusOf(newUser(), 'A-5-2')).toBe('free');
+    expect(await statusOf(newUser(), 'A-5-1')).toBe('free');
   });
 
   it('lets the user hold again, expiring their overdue hold first', async () => {
@@ -317,16 +318,21 @@ describe('R4 and R5: expiry decided by the database clock', () => {
   it('refuses a confirm that waited for a lock until after the deadline', async () => {
     const user = newUser();
     const created = await holdOk(user, ['B-6-1']);
-    await ageHold(pool, created.holdId, '9 minutes 59 seconds');
+    await withWorkersStopped(pool, async () => {
+      await ageHold(pool, created.holdId, '9 minutes 59 seconds');
 
-    const lock = await lockSection(pool, eventId, 'B');
-    const confirming = confirm(created.holdId, user);
-    await new Promise((resolve) => setTimeout(resolve, 1_600));
-    await lock.release();
+      const lock = await lockSection(pool, eventId, 'B');
+      const confirming = confirm(created.holdId, user);
+      await new Promise((resolve) => setTimeout(resolve, 1_600));
+      await lock.release();
 
-    const result = await confirming;
-    expect([result.status, result.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
-    // A worker, not the refused confirm, ends it.
+      const result = await confirming;
+      expect([result.status, result.errorCode()]).toEqual([409, 'HOLD_EXPIRED']);
+      // The refused confirm does not end the hold itself.
+      expect((await holdsOf(pool, eventId, user))[0]?.status).toBe('active');
+    });
+
+    // Expiry is the workers' job.
     await waitFor(
       async () => (await holdsOf(pool, eventId, user))[0]?.status === 'expired',
       'expiry',
