@@ -128,10 +128,17 @@ PostgreSQL holds all their state.
    `SKIP LOCKED`: if another worker, or an API request, holds it, this worker moves on and
    the section is tried again at the next loop. Nothing is held while skipping, so this cannot
    invert the lock order, and it never treats an entry as ineligible.
-3. **Idempotency cleanup**, once a minute: delete up to 500 keys older than 24 hours at a time,
-   at most 10 batches. Rows are chosen with `FOR UPDATE SKIP LOCKED` and the age is checked
-   again by the delete itself, so a key that a request is reclaiming at that moment is left
-   alone. Key rows are the first lock in the API's order and the cleanup takes no other lock.
+3. **Idempotency cleanup**, once a minute (`WORKER_CLEANUP_INTERVAL_MS`): delete up to 500 keys
+   older than 24 hours by the PostgreSQL clock at a time, at most 10 batches. Key rows are the
+   first lock in the API's order and the cleanup takes no other lock. Against a request reusing
+   the same key:
+   - The request reclaims the row first: it holds the row lock until it commits, and the cleanup
+     skips locked rows (`FOR UPDATE SKIP LOCKED`). A request that queued for the row before it
+     aged holds the tuple lock while it waits, so the cleanup cannot slip in between.
+   - The request committed first: `created_at` is now recent. `FOR UPDATE` re-reads the row
+     and the delete checks the age again, so the stale selection deletes nothing.
+   - The cleanup deletes first: the request's `INSERT … ON CONFLICT` waits for that delete,
+     then inserts a new key. The request is handled as new, which is right for a key past 24 hours.
 4. Write the heartbeat file, then sleep 250 ms, or not at all when a batch limit was reached.
 
 **Exactly once.** A piece of work may be *attempted* more than once (two workers, a retry after
@@ -150,16 +157,28 @@ repair is ever needed.
 that the unit is logged and left for the next loop. Errors are caught per unit, so one failing
 hold or section does not stop the others.
 
+**Logs.** Workers log one JSON object per line (Nest's JSON format); the `message` field holds
+an `event` name, the `instance`, and ids, counts and error codes only: never user ids, request
+bodies, or PostgreSQL's `detail`, which can contain values. Events: `worker_started`,
+`worker_backlog` (overdue holds and sections with `releasing` seats found at startup, which is
+what a crash or a stop leaves behind), `holds_expired`, `offer_created`,
+`seats_released_to_sale`, `allocation_restarted` (an overdue hold ended first),
+`idempotency_keys_deleted`, `worker_stopping`, `worker_stopped`, and `*_failed` errors with
+`willRetry`. Transaction retries are logged by the shared transaction runner as text inside the
+JSON line. The API keeps its text log format.
+
 **Shutdown.** SIGTERM stops the loop after the current unit of work, logs `Stopped` and closes
 the connections; Docker allows 15 seconds before SIGKILL. The exit code is then 143, because Nest
-re-raises the signal after its shutdown hooks; 137 would mean the grace period ran out.
+re-raises the signal after its shutdown hooks; 137 would mean the grace period ran out. Pending
+work is never lost by a stop: it is rows, and the next worker to start finds them.
 
 **Fault injection (tests only).** `WORKER_FAULT_POINT` names one point at which the worker logs
 `Fault point reached` and then waits forever, transaction open, for the test to kill it. The
 points are `expiry-after-first-write`, `allocation-before-first-write`,
 `allocation-after-first-write` and `allocation-after-commit`. Only the `worker-fault` service sets
 it, and that service is behind the `fault-injection` Compose profile, so `docker compose up`
-never starts it. Unset, the checks do nothing.
+never starts it. Unset, the checks do nothing. The same service also runs, with a short
+`WORKER_CLEANUP_INTERVAL_MS` and no fault point, as the isolated cleaner in the cleanup tests.
 
 ## Section locks or one event lock?
 

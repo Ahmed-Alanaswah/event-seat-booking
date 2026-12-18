@@ -38,10 +38,14 @@ and containers. `npm run lint`, `npm run typecheck` and `npm run build` check th
 The integration tests include the required T1, T4 and T5 (`tests/integration/mandatory.test.ts`),
 T2 (`workers.test.ts`) and T3 (`crash-recovery.test.ts`). Some files change the stack on
 purpose and always restore it: `resilience.test.ts` kills `api-1` and stops Redis;
-`workers.test.ts`, `waitlist.test.ts` and `crash-recovery.test.ts` stop and restart the
-workers, and the last one starts a worker built to stop at a fault point, then kills it with
-SIGKILL (see "Fault injection" in [coordination.md](docs/architecture/coordination.md)). Each test file creates its own event and random user ids, so the demo event is left
-alone. When a file passes its consistency audit, it deletes its events and its users' idempotency
+`workers.test.ts`, `waitlist.test.ts`, `crash-recovery.test.ts` and
+`idempotency-cleanup.test.ts` stop and restart the workers. The last two start one more real
+worker from a test-only Compose profile: one that stops at a fault point and is then killed with
+SIGKILL, or one that cleans up keys every 200 ms (see "Fault injection" in
+[coordination.md](docs/architecture/coordination.md)).
+
+Each test file creates its own event and random user ids, so the demo event is left alone.
+When a file passes its consistency audit, it deletes its events and its users' idempotency
 keys, and nothing else; it refuses to delete the demo event or any event it did not create. A
 file that fails its audit leaves its data for inspection.
 
@@ -158,6 +162,15 @@ entry it was made for stays `offered` and is not served again.
 - **Idempotency keys** are deleted by the workers about a minute after they turn 24 hours old, up
   to 5,000 per minute per worker. A key reused after 24 hours is taken over even if it has not
   been deleted yet.
+- **A release in a section with waiting entries reserves the whole section** until a worker pass
+  has run, normally within a second. Ordinary holds there are refused meanwhile. Under constant
+  churn (holds ending every few hundred milliseconds in a section with waiting entries that do
+  not fit) the section is reserved for a good part of the time; it is never blocked for good,
+  because each pass that serves nobody frees it. The concurrent test in `waitlist.test.ts` sees
+  whole rounds of ordinary holds refused this way.
+- **Worker logs are JSON, API logs are text.** Each worker event is one JSON line with an event
+  name, ids and counts, never user ids or request bodies; the API kept its text format. Events are
+  listed under "Workers" in [coordination.md](docs/architecture/coordination.md).
 - **Waitlist offers are made one per transaction.** A release that serves many entries takes one
   short pass per entry, up to 10 per section per loop of each worker.
 

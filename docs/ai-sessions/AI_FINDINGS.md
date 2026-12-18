@@ -204,6 +204,22 @@ Session: Claude Code `0ad7b548-02a0-4273-97fb-0b805bf4f8c1`.
   the worker stops with no open transaction and the section unlocked, the first offer survives
   the SIGKILL, and the restarted workers serve the second entry from the remaining seat.
 
+### 13. Adapting two tests to the workers dropped assertions
+
+- **Wrong behaviour:** two Phase 3 tests in `holds.test.ts` assumed no worker would expire a hold.
+  To make them pass with workers running, the AI rewrote them and lost two assertions: that another
+  user's hold on the seats of an overdue, unprocessed hold gets `SEAT_UNAVAILABLE`, and that a
+  confirm refused after a lock wait leaves the hold `active` (it does not end the hold itself).
+  The tests still passed, so nothing flagged it.
+- **Found by:** the AI, comparing the file with `de24dc1` after the brief said not to weaken
+  any assertion.
+- **Root cause:** the AI changed what the tests checked to fit the new environment, instead of
+  changing the environment the tests run in.
+- **Correction:** both tests run their original assertions, unchanged, with the normal workers
+  stopped (`withWorkersStopped`), then start them and check that a worker expires the hold.
+- **Verified:** `git diff -w de24dc1` of the file removes no line; it has 77 `expect(` calls
+  instead of 75; both tests pass in the full run.
+
 ## Checks that failed for other reasons
 
 - **Worker crash check, first attempt (phase 2).** The command aimed at the wrong process id, and
@@ -237,3 +253,11 @@ Session: Claude Code `0ad7b548-02a0-4273-97fb-0b805bf4f8c1`.
   fail it. Documented in coordination.md.
 - **Test code, phase 4.** A missing type annotation (`tsc`) and an `async` callback without
   `await` (ESLint), both in the new tests. Fixed; no rule was relaxed.
+- **Concurrent invariant test, first run (phase 4).** The AI asserted that every round of 30
+  ordinary holds would get at least one seat. None did in one round: a release from the previous
+  round had reserved the whole section for the waitlist, as designed. The assertion was wrong, not
+  the server; the test now requires every hold to answer 201 or 409 and some holds to succeed
+  across all rounds, and the effect is listed in the README's known limitations.
+- **Final suite run, first attempt (phase 4).** The AI ran `npm test -- --silent=false`. npm
+  passed the extra argument to the integration run as a file filter, so vitest found no test
+  files and exited 1 after the unit tests had passed. Repeated as plain `npm test`: exit 0.
