@@ -40,7 +40,7 @@ function loseAnswers(lost: number, how: Loss) {
   const bodies: string[] = [];
   const keys: string[] = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    bodies.push(String(init.body ?? ''));
+    bodies.push(typeof init.body === 'string' ? init.body : '');
     keys.push((init.headers as Record<string, string>)['Idempotency-Key'] ?? '');
     const response = await realFetch(url, init);
     if (bodies.length > lost) return response;
