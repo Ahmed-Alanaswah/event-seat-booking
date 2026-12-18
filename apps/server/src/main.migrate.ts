@@ -7,7 +7,12 @@ import { migrateToLatest } from './platform/database/migrate.js';
 // Runs once before the API and the workers start, then exits.
 
 const { DATABASE_URL } = loadConfig(migrateConfigSchema);
-const db = new Database({ url: DATABASE_URL, poolSize: 2, applicationName: 'migrate' });
+const db = new Database({
+  url: DATABASE_URL,
+  poolSize: 2,
+  applicationName: 'migrate',
+  lockTimeoutMs: 60_000,
+});
 
 try {
   const applied = await migrateToLatest(db);

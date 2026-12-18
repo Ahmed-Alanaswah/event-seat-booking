@@ -10,6 +10,7 @@ export const migrateConfigSchema = z.object({
 export const workerConfigSchema = z.object({
   DATABASE_URL: postgresUrl,
   DATABASE_POOL_SIZE: z.coerce.number().int().min(1).default(5),
+  DATABASE_LOCK_TIMEOUT_MS: z.coerce.number().int().min(100).default(2_000),
   INSTANCE_ID: z.string().min(1),
   /** Touched after every successful loop. The container health check reads its age. */
   WORKER_HEARTBEAT_FILE: z.string().min(1),
@@ -20,6 +21,7 @@ export const apiConfigSchema = z.object({
   PORT: port.default(3000),
   DATABASE_URL: postgresUrl,
   DATABASE_POOL_SIZE: z.coerce.number().int().min(1).default(20),
+  DATABASE_LOCK_TIMEOUT_MS: z.coerce.number().int().min(100).default(2_000),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   INSTANCE_ID: z.string().min(1),
   CORS_ORIGIN: z.url(),

@@ -6,6 +6,8 @@ export interface DatabaseOptions {
   url: string;
   poolSize: number;
   applicationName: string;
+  /** How long a statement may wait for a lock before the transaction is retried. */
+  lockTimeoutMs: number;
 }
 
 /** The only way to reach PostgreSQL. A class, so NestJS can inject it by type. */
@@ -18,7 +20,7 @@ export class Database extends Kysely<DatabaseSchema> {
       connectionTimeoutMillis: 5_000,
       // A stuck transaction must not hold section locks forever.
       idle_in_transaction_session_timeout: 10_000,
-      lock_timeout: 5_000,
+      lock_timeout: options.lockTimeoutMs,
     });
     // An idle connection can drop when PostgreSQL restarts. The pool replaces it, but without
     // this listener Node.js would treat the event as a fatal error.

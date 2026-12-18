@@ -5,7 +5,6 @@ import {
   type ArgumentsHost,
   type ExceptionFilter,
 } from '@nestjs/common';
-import type { ErrorResponse } from '@seat-booking/contracts';
 import type { Response } from 'express';
 import { ApiError } from './api-error.js';
 
@@ -16,8 +15,12 @@ export class ApiErrorFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const error = this.toApiError(exception);
-    const body: ErrorResponse = { error: { code: error.code, message: error.message } };
-    host.switchToHttp().getResponse<Response>().status(error.status).json(body);
+    host
+      .switchToHttp()
+      .getResponse<Response>()
+      .status(error.status)
+      .set(error.headers)
+      .json(error.toBody());
   }
 
   private toApiError(exception: unknown): ApiError {
