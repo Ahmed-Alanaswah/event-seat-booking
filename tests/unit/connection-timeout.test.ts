@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { EventEmitter } from 'node:events';
 import type { ArgumentsHost } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { isConnectionTimeout } from '../../apps/server/src/platform/database/database.js';
 import { ApiErrorFilter } from '../../apps/server/src/platform/http/api-error.filter.js';
@@ -10,7 +10,8 @@ import { ApiErrorFilter } from '../../apps/server/src/platform/http/api-error.fi
  * Just enough of pg's Client for pg-pool to hand it out. `opens` decides whether connecting
  * succeeds at once or hangs until pg-pool gives up and ends the client.
  */
-function fakeClient(opens: boolean) {
+function fakeClient(opens: boolean): PoolConfig['Client'] {
+  // pg-pool calls only the methods below.
   return class FakeClient extends EventEmitter {
     private pending: ((error?: Error) => void) | undefined;
     connect(callback: (error?: Error) => void) {
@@ -24,7 +25,7 @@ function fakeClient(opens: boolean) {
       this.pending?.(new Error('Connection terminated'));
       callback?.();
     }
-  };
+  } as unknown as PoolConfig['Client'];
 }
 
 async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
