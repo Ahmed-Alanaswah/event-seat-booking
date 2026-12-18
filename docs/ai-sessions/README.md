@@ -17,6 +17,7 @@
 | `01a2893a-ecb5-7310-a924-dd7ece5deef0` | Codex | Recording smoke test: two turns, no file changes | Not yet |
 | `0ad7b548-02a0-4273-97fb-0b805bf4f8c1` | Claude Code | Phase 3 audit corrections (`phase-3-audit-corrections`), then Phase 4 workers (`phase-4-workers`) | Not yet |
 | `6692a407-817f-454e-8620-5e5b63419fe3` | Claude Code | Phase 5 web page (`phase-5-frontend`) | Not yet |
+| `01a289ae-7030-7a63-8af7-eafc65fa7b30` | Codex | Phase 5 browser verification and closeout, then Phase 6 integration and load testing (`phase-6-integration-load`) | Private |
 
 ## How recording works
 

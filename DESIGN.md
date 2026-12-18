@@ -40,7 +40,8 @@ entry may need them; a pass that serves nobody frees them.
 
 ## What breaks first at 50,000 seats and 200,000 people
 
-*Reasoning only; the load test in phase 6 will measure the current limits.*
+The [local load test](README.md#load-test) used 500 seats and 1,000 users. The following
+are projections for a larger event.
 
 1. **The section lock.** Every hold in a section queues on one row: 40,000 people per lock.
    Transactions are short, but the queue outgrows them, requests reach the 2-second lock

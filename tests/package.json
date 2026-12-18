@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "vitest run --dir unit",
-    "test:integration": "vitest run --dir integration"
+    "test:integration": "vitest run --dir integration",
+    "load": "tsc -p tsconfig.load.json && node dist/load.js"
   },
   "devDependencies": {
     "@seat-booking/contracts": "^0.1.0",

@@ -4,10 +4,8 @@ Sells 500 seats for one event, to many people at once, without ever selling a se
 People hold seats for 10 minutes, then confirm them or lose them. Released seats go to a
 waitlist before they go back on sale.
 
-> **Status:** web page done (phase 5 of 8). The API holds, confirms and cancels seats, with the
-> rate limit and idempotency keys, and runs the waitlist. Two workers expire holds, offer released
-> seats to the waitlist and clean up old idempotency keys. The page books seats live in English
-> and Arabic. Tests T1 to T5 pass. Not done yet: the load script.
+> **Status:** Phase 6 complete. The English and Arabic booking page is live, the T1–T5
+> integration tests pass, and the 1,000-user load run found zero double bookings in PostgreSQL.
 
 
 ## Run it
@@ -50,6 +48,34 @@ Each test file creates its own event and random user ids, so the demo event is l
 When a file passes its consistency audit, it deletes its events and its users' idempotency
 keys, and nothing else; it refuses to delete the demo event or any event it did not create. A
 file that fails its audit leaves its data for inspection.
+
+## Load test
+
+With Docker Compose running, use Node.js 24 or newer.
+
+```sh
+npm ci
+npm run load
+```
+
+The command checks PostgreSQL and Redis through nginx and checks both workers' heartbeats.
+Each run creates a fresh 500-seat event. It launches 1,000 distinct users in ten waves, 100 ms
+apart. Each user picks 1–4 distinct seats at random from the opening availability snapshot,
+sends one hold request through nginx and immediately confirms any successful hold. Users can
+pick the same seats across waves, so `409 SEAT_UNAVAILABLE` is expected even if seats remain
+free. The run exercises holds and confirmations while both workers are active. T2 and T3
+exercise worker expiry and waitlist recovery.
+
+The report counts workload requests and latency from the client through receipt of the response
+body. Its p95 includes successful and failed holds and confirmations. Total execution time
+includes setup, PostgreSQL verification and cleanup. PostgreSQL supplies the booked-seat count
+and the count of seat IDs claimed by multiple bookings. The script checks the broader database
+invariants and reconciles successful API confirmations with persisted bookings and seats.
+Successful runs clean up their event and test keys. A failed check exits nonzero and retains the
+event for inspection.
+
+The benchmark measures an opening rush against one local stack and one 500-seat event. It does
+not model continuous browser polling or sustained sales traffic.
 
 ## How it fits together
 

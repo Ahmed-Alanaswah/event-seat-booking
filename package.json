@@ -19,6 +19,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test:unit && npm run test:integration",
+    "load": "npm run build -w @seat-booking/contracts && npm run load -w @seat-booking/tests",
     "test:unit": "npm run build -w @seat-booking/contracts && npm run test:unit -w @seat-booking/tests && npm run test -w @seat-booking/web",
     "test:integration": "npm run build -w @seat-booking/contracts && npm run test:integration -w @seat-booking/tests"
   },
