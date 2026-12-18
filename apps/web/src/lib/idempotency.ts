@@ -39,8 +39,27 @@ export class IntentKeys {
   }
 }
 
+/** A seat id's place in the venue: section, then row, then seat number. */
+function seatOrder(seatId: string): [string, number, number] {
+  const [section = '', row = '0', seat = '0'] = seatId.split('-');
+  return [section, Number(row), Number(seat)];
+}
+
+/**
+ * The seats in venue order. A hold request sends them in this order, and its intent key is
+ * derived from the same list, so a retry that reuses the key always sends the same body: the
+ * server answers a key reused with a different body with 422.
+ */
+export function canonicalSeatIds(seatIds: readonly string[]): string[] {
+  return [...seatIds].sort((a, b) => {
+    const [sectionA, rowA, seatA] = seatOrder(a);
+    const [sectionB, rowB, seatB] = seatOrder(b);
+    return sectionA.localeCompare(sectionB) || rowA - rowB || seatA - seatB;
+  });
+}
+
 /** The same seats in any order are the same intent. */
 export const holdIntent = (eventId: string, seatIds: readonly string[]) =>
-  `hold:${eventId}:${[...seatIds].sort().join(',')}`;
+  `hold:${eventId}:${canonicalSeatIds(seatIds).join(',')}`;
 
 export const confirmIntent = (holdId: string) => `confirm:${holdId}`;

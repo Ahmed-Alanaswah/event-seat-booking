@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { ApiNetworkError, ApiRequestError } from '@/lib/api-client';
-import { confirmIntent, holdIntent, IntentKeys, keyMayBeReused } from '@/lib/idempotency';
+import {
+  canonicalSeatIds,
+  confirmIntent,
+  holdIntent,
+  IntentKeys,
+  keyMayBeReused,
+} from '@/lib/idempotency';
 
 const answer = (status: number) => new ApiRequestError(status, null, null);
 
@@ -63,5 +69,20 @@ describe('holdIntent', () => {
     expect(holdIntent('e', ['B-1-2', 'A-1-1'])).toBe(holdIntent('e', ['A-1-1', 'B-1-2']));
     expect(holdIntent('e', ['A-1-1'])).not.toBe(holdIntent('e', ['A-1-1', 'A-1-2']));
     expect(holdIntent('e', ['A-1-1'])).not.toBe(holdIntent('f', ['A-1-1']));
+  });
+});
+
+describe('canonicalSeatIds', () => {
+  it('orders seats by section, then row, then seat number', () => {
+    expect(canonicalSeatIds(['B-1-1', 'A-10-1', 'A-2-10', 'A-2-9'])).toEqual([
+      'A-2-9',
+      'A-2-10',
+      'A-10-1',
+      'B-1-1',
+    ]);
+  });
+
+  it('gives the same intent for the same seats in any order', () => {
+    expect(holdIntent('event', ['A-10-1', 'B-1-2'])).toBe(holdIntent('event', ['B-1-2', 'A-10-1']));
   });
 });

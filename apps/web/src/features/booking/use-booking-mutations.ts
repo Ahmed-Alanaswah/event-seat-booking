@@ -4,14 +4,9 @@ import type { MeResponse, SeatResponse, SeatStatus, Section } from '@seat-bookin
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useSession } from '@/features/session/session-context';
-import { ApiNetworkError } from '@/lib/api-client';
 import { confirmIntent, holdIntent, IntentKeys } from '@/lib/idempotency';
 import { queryKeys } from '@/lib/query-keys';
-
-/** Holds and confirms are retried twice after a network error, with the same key. */
-const retryUnknownOutcome = (failureCount: number, error: unknown) =>
-  failureCount < 2 && error instanceof ApiNetworkError;
-const retryDelay = (attempt: number) => 400 * 2 ** attempt;
+import { requestConfirm, requestHold, retryDelay, retryUnknownOutcome } from './booking-requests';
 
 /**
  * The booking and waitlist writes for the current user.
@@ -52,7 +47,7 @@ export function useBookingMutations() {
   const createHold = useMutation({
     scope,
     mutationFn: ({ seatIds }: { seatIds: readonly string[] }) =>
-      api.createHold(eventId, [...seatIds], keys.keyFor(holdIntent(eventId, seatIds))),
+      requestHold(api, keys, eventId, seatIds),
     retry: retryUnknownOutcome,
     retryDelay,
     onSettled: (_data, error, { seatIds }) => keys.settle(holdIntent(eventId, seatIds), error),
@@ -77,8 +72,7 @@ export function useBookingMutations() {
 
   const confirmHold = useMutation({
     scope,
-    mutationFn: ({ holdId }: { holdId: string }) =>
-      api.confirmHold(holdId, keys.keyFor(confirmIntent(holdId))),
+    mutationFn: ({ holdId }: { holdId: string }) => requestConfirm(api, keys, holdId),
     retry: retryUnknownOutcome,
     retryDelay,
     onSettled: (_data, error, { holdId }) => keys.settle(confirmIntent(holdId), error),

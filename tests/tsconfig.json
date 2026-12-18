@@ -1,5 +1,13 @@
 {
   "extends": "../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"], "noEmit": true },
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true,
+    // Bundler resolution lets the end-to-end client tests import the web app's modules, which
+    // use the "@/" alias and no file extensions, as vitest does.
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": { "@/*": ["../apps/web/src/*"] }
+  },
   "include": ["**/*.ts"]
 }
