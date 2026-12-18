@@ -18,9 +18,9 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "npm run test:unit && npm run test:foundation",
+    "test": "npm run test:unit && npm run test:integration",
     "test:unit": "npm run build -w @seat-booking/contracts && npm run test:unit -w @seat-booking/tests",
-    "test:foundation": "npm run build -w @seat-booking/contracts && npm run test:foundation -w @seat-booking/tests"
+    "test:integration": "npm run build -w @seat-booking/contracts && npm run test:integration -w @seat-booking/tests"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

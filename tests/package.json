@@ -6,11 +6,12 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "vitest run --dir unit",
-    "test:foundation": "vitest run --dir integration"
+    "test:integration": "vitest run --dir integration"
   },
   "devDependencies": {
     "@seat-booking/contracts": "^0.1.0",
     "@types/pg": "^8.23.1",
+    "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "vitest": "^5.1.2"
   }
