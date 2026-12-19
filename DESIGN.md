@@ -48,8 +48,10 @@ are projections for a larger event.
    timeout, and retries add load. *Fix:* lock smaller units (blocks of seats) in the same order,
    or a virtual queue that admits people at the rate the database can serve.
 2. **Database connections.** Each API instance has a pool of 20; waiting requests hold their
-   connection while they wait for a lock. *Fix:* PgBouncer in transaction mode, more API
-   instances, and failing fast when the pool is exhausted instead of queueing.
+   connection while they wait for a lock. Locally this already broke: the final audit saw HTTP 500
+   pool timeouts at 1,000 users. Requests certain to fail are now rejected before locking, fewer
+   statements run under the locks, and a pool timeout is a retryable 503. *Fix at scale:*
+   PgBouncer in transaction mode and an admission queue ahead of the pool.
 3. **The seat map.** The page polls `GET /seats` (every seat) and `GET /me` once a second, so
    200,000 open pages send 400,000 requests a second, nearly all with unchanged answers.
    *Fix:* a cache or read replica refreshed a few times a second, with changes pushed over

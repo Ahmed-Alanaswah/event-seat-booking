@@ -4,8 +4,10 @@ Sells 500 seats for one event, to many people at once, without ever selling a se
 People hold seats for 10 minutes, then confirm them or lose them. Released seats go to a
 waitlist before they go back on sale.
 
-> **Status:** Phase 6 complete. The English and Arabic booking page is live, the T1–T5
-> integration tests pass, and the 1,000-user load run found zero double bookings in PostgreSQL.
+> **Status:** Phase 8 (final corrections) complete, pending the owner's review. 254 tests pass,
+> including T1–T5, and the unchanged 1,000-user load run passed 11 consecutive times at
+> `9f39323` (main stack and a fresh clone) with zero unexpected errors and zero double bookings. See
+> [Load test results](#load-test-results).
 
 
 ## Run it
@@ -77,52 +79,54 @@ event for inspection.
 The benchmark measures an opening rush against one local stack and one 500-seat event.
 Continuous browser polling and sustained sales traffic are outside this workload.
 
-### Recorded run
+### Load test results
 
-On 18 December 2026, all 1,000 users started within 924 ms. PostgreSQL recorded 385 booked
-seats and zero double bookings. The p95 request latency was 2.334 s and total execution took
-4.902 s, including cleanup. All 800 failed requests were expected capacity conflicts.
+**Phase 6 run (18 December 2026, HEAD `8023b3e`).** 1,000 users within 924 ms, 385 booked seats,
+zero double bookings, p95 2.334 s, total 4.902 s, 800 expected `SEAT_UNAVAILABLE` conflicts.
 
-<details>
-<summary>Load-test output</summary>
+**The final audit failed it (NO-GO).** Two independent runs at `8023b3e` answered 94 and 333
+requests with HTTP 500 (p95 7.2 s and 8.1 s, totals 12.1 s and 15.1 s). Still zero double
+bookings. I reproduced it at the start of Phase 8: 11 HTTP 500s, p95 6.9 s (two more baseline
+runs passed with p95 5.4 s and 6.4 s, so it was intermittent).
 
-```json
-{
-  "users": 1000,
-  "launchWindowMs": 924,
-  "requests": {
-    "total": 1200,
-    "holds": 1000,
-    "confirmations": 200
-  },
-  "successfulHolds": 200,
-  "successfulConfirmations": 200,
-  "bookedSeats": 385,
-  "doubleBookings": 0,
-  "failedRequests": {
-    "total": 800,
-    "capacity": {
-      "SEAT_UNAVAILABLE": 800
-    },
-    "serverOrTransport": {},
-    "other": {}
-  },
-  "p95RequestMs": 2334,
-  "workloadMs": 3882,
-  "apiInstances": {
-    "api-2": 600,
-    "api-1": 600
-  },
-  "workersRunningAtStart": [
-    "worker-1",
-    "worker-2"
-  ],
-  "databaseAudit": [],
-  "totalExecutionMs": 4902
-}
-```
+**Root cause.** Every 500 was a `pg-pool` connection-checkout timeout (5 s). Sampling
+`pg_stat_activity` during a run showed 32 of 40 API connections waiting in PostgreSQL's lock
+queue while about 2.5 did work: a hold for seats in several sections holds the first section
+locks while it waits for the others, so locked transactions ran nearly one at a time, each taking
+7–8 client round trips. Requests queued behind them missed the checkout deadline. A pool of 6
+instead of 20 drained at the same rate, so the pool was not the limit.
 
-</details>
+**Correction** (details in [coordination.md](docs/architecture/coordination.md)):
+
+1. A hold request whose answer is already certain (an active hold, or a requested seat that is
+   not free) is rejected before any section lock is taken. Everything else is decided under the
+   locks as before.
+2. Fewer statements are sent while the locks are held: hold creation 8 round trips to 5, confirm
+   7 to 5.
+3. A pool checkout or connect timeout is answered `503 SERVICE_UNAVAILABLE` with
+   `Retry-After: 2`, not 500.
+4. The rate limiter's Redis command timeout went from 250 ms to 1 s. The fresh-clone check found
+   3 limiter 503s while Redis answered in 64 µs: the timeout includes the API's own event-loop
+   stalls (measured up to 136 ms under the burst).
+
+**Runs on the corrected build** (`npm run load`, workload unchanged, each on a fresh event; all
+passed every check: zero unexpected errors, zero double bookings, both API instances, database
+audit empty, bookings and seats reconciled with confirmations):
+
+| Stack | Runs | Launch window | Booked seats | p95 | Total time |
+|-------|-----:|---------------|--------------|-----|------------|
+| Main stack, HEAD `9f39323` | 5 | 0.91–1.02 s | 376–392 | 1.12–1.46 s | 3.78–4.53 s |
+| Fresh clone, no-cache build, HEAD `9f39323` | 5 | 0.95–1.41 s | 377–389 | 2.38–4.82 s | 5.38–9.33 s |
+| Fresh clone, right after the full test suite | 1 | 1.54 s | 379 | 3.43 s | 7.76 s |
+| Main stack, before the Redis fix (`1dfd059`) | 5 | 0.94–0.99 s | 371–396 | 1.18–1.76 s | 3.94–4.63 s |
+
+Failed runs during Phase 8, kept for the record: the baseline above (11 HTTP 500s), and one
+fresh-clone run at `1dfd059` with 3 `SERVICE_UNAVAILABLE` from the rate limiter, which led to
+fix 4.
+
+Typical output (main stack, run 1 at `9f39323`): 1,000 users in 914 ms, 1,204 requests, 204
+holds and 204 confirmations, 390 booked seats, 0 double bookings, 796 `SEAT_UNAVAILABLE`,
+p95 1,455 ms, workload 2,862 ms, total 4,528 ms, api-1 602 and api-2 602 requests.
 
 ## How it fits together
 
@@ -279,6 +283,12 @@ Captured in Chrome with an isolated preview event and sample bookings.
   seats again still has their own overdue hold expired at once.
 - **nginx can take up to about 12 seconds** to send traffic to a restarted API instance again. Its
   DNS cache is short (2 s) but not zero; until it refreshes, every request goes to the other one.
+- **A burst queues for database connections.** Hold writes are bounded by the section locks,
+  not by connections. A request that waits more than 5 seconds for a pooled connection gets 503
+  `SERVICE_UNAVAILABLE` with `Retry-After: 2`, and nothing is written. The 1,000-user burst
+  drains in 2–7 seconds on this machine; a slower machine has less margin.
+- **Redis that stops answering costs a hold request up to 1 second** before it fails closed with
+  503. A disconnected Redis fails at once.
 - **Retried transactions.** A statement waits at most 2 seconds for a lock
   (`DATABASE_LOCK_TIMEOUT_MS`); the transaction is then retried, up to 3 times in all. If all
   three fail, the answer is 503 `SERVICE_UNAVAILABLE` with `Retry-After: 2`, after about 6
@@ -309,6 +319,31 @@ Captured in Chrome with an isolated preview event and sample bookings.
 - **A hold or offer cancelled in its last second is reported as expired** on the page: when a hold
   disappears from `/me`, the page tells the two apart by the deadline.
 
+## Next steps
+
+- **Find why fresh databases are slower.** On a freshly built stack p95 rose from 2.4 s to 4.8 s
+  over five runs, against 1.1–1.5 s on the long-running stack. The fresh database showed tens of
+  thousands of sequential scans on `hold_seats`, `holds` and `sections`; its statistics come
+  from nearly empty tables. Not yet diagnosed. It narrows the margin to the 5-second checkout
+  limit.
+- **Lock smaller units than sections**, or admit buyers through a queue, before a larger sale:
+  see DESIGN.md.
+- **Look into one unexplained test failure.** `idempotency-cleanup.test.ts` ("at most 5,000 keys
+  per run") failed once on the fresh-clone stack: one cleanup run deleted 5,600 keys. It passed
+  in every other run, including three reruns on that stack, and forced query plans did not
+  reproduce it. The cause is unknown.
+- Server-sent events instead of one-second polling, and metrics and alerts as listed in DESIGN.md.
+
 ## Where the AI was wrong
 
-Recorded as it happens in [docs/ai-sessions/AI_FINDINGS.md](docs/ai-sessions/AI_FINDINGS.md).
+Recorded as it happens, with evidence, in
+[docs/ai-sessions/AI_FINDINGS.md](docs/ai-sessions/AI_FINDINGS.md). Phase 8 examples:
+
+- The pool-saturation fix was first measured only on the long-running stack. The required
+  fresh-clone check then found limiter 503s that the main stack never showed.
+- Twice the AI committed while a check was failing (a typecheck, then lint), because it chained
+  the commit after a piped or `;`-separated check. Both were fixed in follow-up commits.
+- A regression test for the Redis timeout first passed with the old, broken value. It blocked the
+  event loop in the wrong phase, so it proved nothing until it was rewritten and seen to fail.
+- Earlier, the Codex session archiver missed each session's final records, which the final
+  audit reported.

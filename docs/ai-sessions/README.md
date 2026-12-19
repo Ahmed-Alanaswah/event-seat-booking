@@ -9,15 +9,37 @@
 
 ## Session index
 
+In chronological order. Each published copy is rendered by
+[render-transcripts.mjs](render-transcripts.mjs) from the raw archive and checked for leaks;
+redactions are marked `[REDACTED: reason]`.
+
 | Session | Tool | Phase | Published copy |
 |---------|------|-------|----------------|
-| `c31070a3-c7e3-4e42-b395-96581c605c72` | Claude Code | Recording setup, Phases 1 to 3 | Not yet |
-| `c44f2630-3b17-48ba-9ae5-c5801b8ca4b8` | Claude Code (headless) | Recording setup: live hook check, ended with "Not logged in" | Not yet |
-| `01a28918-5d74-7fa3-b0c8-12b0933f20ed` | Codex | Independent audit of phases 1 to 3 (CONDITIONAL GO); hook trust check | Not yet |
-| `01a2893a-ecb5-7310-a924-dd7ece5deef0` | Codex | Recording smoke test: two turns, no file changes | Not yet |
-| `0ad7b548-02a0-4273-97fb-0b805bf4f8c1` | Claude Code | Phase 3 audit corrections (`phase-3-audit-corrections`), then Phase 4 workers (`phase-4-workers`) | Not yet |
-| `6692a407-817f-454e-8620-5e5b63419fe3` | Claude Code | Phase 5 web page (`phase-5-frontend`) | Not yet |
-| `01a289ae-7030-7a63-8af7-eafc65fa7b30` | Codex | Phase 5 browser verification and closeout, then Phase 6 integration and load testing (`phase-6-integration-load`) | Private |
+| `c44f2630` | Claude Code (headless) | Recording setup: live hook check, ended with "Not logged in" | [c44f2630](claude/c44f2630-3b17-48ba-9ae5-c5801b8ca4b8.md) |
+| `c31070a3` | Claude Code | Recording setup, Phases 1 to 3 | [c31070a3](claude/c31070a3-c7e3-4e42-b395-96581c605c72.md) |
+| `01a28918` | Codex | Independent audit of phases 1 to 3 (CONDITIONAL GO); hook trust check; includes its approval-reviewer subagent | [01a28918](codex/01a28918-5d74-7fa3-b0c8-12b0933f20ed.md) |
+| `01a2893a` | Codex | Recording smoke test: two turns, no file changes | [01a2893a](codex/01a2893a-ecb5-7310-a924-dd7ece5deef0.md) |
+| `0ad7b548` | Claude Code | Phase 3 audit corrections, then Phase 4 workers | [0ad7b548](claude/0ad7b548-02a0-4273-97fb-0b805bf4f8c1.md) |
+| `6692a407` | Claude Code | Phase 5 web page | [6692a407](claude/6692a407-817f-454e-8620-5e5b63419fe3.md) |
+| `01a289ae` | Codex | Phase 5 browser verification and closeout, then Phase 6 integration and load testing | [01a289ae](codex/01a289ae-7030-7a63-8af7-eafc65fa7b30.md) |
+| `01a289c1` | Codex | Final independent audit at `8023b3e` (NO-GO: pool timeouts, two web retry defects) | [01a289c1](codex/01a289c1-ff0a-7dc0-8274-88f79f05d35a.md) |
+| `a712c01a` | Claude Code | Phase 8 final corrections (`phase-8-final-corrections`) | [a712c01a](claude/a712c01a-a569-4ec2-97d3-79466f4e780f.md), partial: see below |
+
+**Rendering rules.** User prompts, assistant messages, tool calls and tool results are kept in
+order, mistakes and failed checks included. Not rendered: internal reasoning (encrypted for
+Codex) and system or developer instructions. Tool output longer than 6,000 characters, and tool
+input longer than 12,000, is cut, and the cut is marked `[TRUNCATED]`. Any message or result
+containing the private brief is replaced as a whole. Also redacted: the home directory, user
+name, email, account ids, the organisation's name, and anything that looks like a credential.
+
+**Completion records.** The Codex archives were missing their final records (see
+AI_FINDINGS.md, Phase 8). They were recovered from the native rollouts through the archiver
+before rendering.
+
+**This session (`a712c01a`).** It was rendered from the native transcript while still running,
+so the published copy ends before its last messages. Its own final archive is made by the
+`Stop` hook when the turn ends, and has not been verified. Re-render after that with
+`node docs/ai-sessions/render-transcripts.mjs`.
 
 ## How recording works
 

@@ -339,3 +339,68 @@ Session: Codex `01a289ae-7030-7a63-8af7-eafc65fa7b30`.
   PostCSS workers over loopback. An unrestricted retry reused failures from the build cache.
   Moving aside the generated Turbopack caches let `npm run build` pass. A separate production
   build from clean tracked source also passed in Docker.
+
+## Phase 8: final corrections
+
+Session: Claude Code `a712c01a-a569-4ec2-97d3-79466f4e780f`. The final audit is Codex
+`01a289c1-ff0a-7dc0-8274-88f79f05d35a`.
+
+### Pool timeouts under the required load (found by the Codex audit)
+
+- **Mistake:** Phase 6 recorded one passing load run and called the system ready. Under the same
+  workload the audit saw 94 and 333 HTTP 500s.
+- **Cause, measured:** all were `pg-pool` checkout timeouts. `pg_stat_activity` sampling showed
+  32 of 40 API connections waiting on section locks while about 2.5 worked. A pool of 6 drained
+  at the same rate as 20.
+- **Correction:** reject certain failures before locking, fewer statements under the locks,
+  checkout timeouts mapped to a retryable 503.
+- **Evidence:** reproduced first (11 × 500, p95 6.9 s). Afterwards 11 consecutive passing runs
+  at `9f39323` (README, "Load test results"). The new lock-free rejection tests fail against the
+  old server (6.2 s waits ending in 503) and pass after the fix.
+
+### Interrupted 201 body and seat order (found by the Codex audit)
+
+- **Mistakes:** the web client resolved an unreadable 2xx body as `null`. It also sent seats in
+  picking order while deriving the key from the sorted list, so a reordered retry got 422.
+- **Correction:** unreadable or malformed success answers are unknown outcomes, retried with the
+  same key. Seats are sent in venue order, the same list the key uses.
+- **Evidence:** the new api-client tests fail on the old client. An end-to-end test with the real
+  stack shows the replay instead of a second hold or booking. Another test shows that the server
+  answers 422 to the old, reordered request.
+
+### Verified on one stack only (Claude)
+
+- **Mistake:** after the pool fix, Claude ran five passing load runs on the long-running stack
+  and treated the defect as closed.
+- **Found by:** the required fresh-clone verification. Three load requests got the rate
+  limiter's 503, and three worker tests failed the same way.
+- **Cause, measured:** Redis ran each `EVAL` in 64 µs with an empty slowlog. The 250 ms
+  `commandTimeout` includes the API's event-loop stalls (up to 136 ms measured). A stall ending
+  in the check phase lets the timer fire before the reply is read.
+- **Correction:** timeout 1 s. **Evidence:** the new test fails 3 of 3 runs with 250 ms and
+  passes 3 of 3 with 1 s. The fresh-clone suite and load runs then passed.
+
+### A regression test that proved nothing (Claude)
+
+- **Mistake:** the first version of the Redis latency test passed with the broken 250 ms value.
+  It blocked the event loop inside a promise continuation, where the waiting reply is read
+  before timers run.
+- **Found by:** running the test against the old value before trusting it.
+- **Correction:** block in `setImmediate`, which reproduces the race. Checked as above.
+
+### Commits made with a failing check (Claude)
+
+- **Mistake:** two commits went in while a check failed: `3976327` (tests typecheck) and
+  `df9e98b` (lint). The commit was chained after a piped or `;`-separated check, so the failure
+  did not stop it.
+- **Found by:** reading the command output after the commit.
+- **Correction:** follow-up commits `eed3aaa` and `1dfd059`. Later commits were chained with `&&`
+  on each check. History was not rewritten.
+
+### Session archive missed final records (found by the Codex audit)
+
+- **Mistake:** Codex runs its Stop hook before writing `task_complete`, and its SessionEnd hook
+  sends no transcript path. Archived Codex copies were 1–7 KB short of the native rollouts.
+- **Correction:** `a1f42bd` waits for `task_complete`, finds the rollout by session id, and copies
+  reviewer subagent rollouts. **Evidence:** after re-archiving, the four archived copies match the
+  native file sizes byte for byte, and three reviewer rollouts were recovered.
