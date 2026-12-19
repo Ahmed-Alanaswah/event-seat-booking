@@ -40,9 +40,30 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char
 const BRIEF_MARKERS = brief.filter((line) => line.trim().length > 40).slice(0, 12);
 BRIEF_MARKERS.push('Practical task: Event Seat Booking Service');
 
+// Shorter quotes of the brief: any run of 8 words copied from it.
+const GRAM = 8;
+const wordsOf = (text) =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+const briefWords = wordsOf(brief.join(' '));
+const BRIEF_GRAMS = new Set(
+  briefWords
+    .slice(0, Math.max(0, briefWords.length - GRAM + 1))
+    .map((_, i) => briefWords.slice(i, i + GRAM).join(' ')),
+);
+const quotesBrief = (text) => {
+  const words = wordsOf(text);
+  for (let i = 0; i + GRAM <= words.length; i++) {
+    if (BRIEF_GRAMS.has(words.slice(i, i + GRAM).join(' '))) return true;
+  }
+  return false;
+};
+
 function redact(text) {
   if (typeof text !== 'string') text = JSON.stringify(text, null, 2) ?? '';
-  if (BRIEF_MARKERS.some((marker) => text.includes(marker))) {
+  if (BRIEF_MARKERS.some((marker) => text.includes(marker)) || quotesBrief(text)) {
     return '[REDACTED: contains the private assessment brief (TASK.md)]';
   }
   for (const form of homeForms) text = text.split(form).join('[REDACTED: home dir]');

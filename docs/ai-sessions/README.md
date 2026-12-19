@@ -36,10 +36,14 @@ name, email, account ids, the organisation's name, and anything that looks like 
 AI_FINDINGS.md, Phase 8). They were recovered from the native rollouts through the archiver
 before rendering.
 
-**This session (`a712c01a`).** It was rendered from the native transcript while still running,
-so the published copy ends before its last messages. Its own final archive is made by the
-`Stop` hook when the turn ends, and has not been verified. Re-render after that with
-`node docs/ai-sessions/render-transcripts.mjs`.
+**Session `a712c01a`.** Rendered from its archive after the Stop hook of its Phase 8 turn
+(archive log: `finalMessageSeen: true` at `a210ed6`), so the copy is complete through that
+turn. The later submission-gate turn is archived by its own Stop hook; re-render with
+`node docs/ai-sessions/render-transcripts.mjs` to include it.
+
+**Quotes of the brief.** A message or result that copies 8 or more consecutive words of the
+private brief is replaced as a whole. That removes a few user prompts and tool results in full;
+each is marked.
 
 ## How recording works
 
