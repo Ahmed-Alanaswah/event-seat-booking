@@ -285,7 +285,10 @@ any transaction opens**. Transaction retries happen inside that step and never r
 
 - The limiter script ignores an attempt id it has already recorded. This matters because the
   Redis client resends a command when its connection drops before the reply arrives.
-- Redis commands have a 250 ms timeout. If Redis does not answer, the limit cannot be checked
+- A disconnected Redis fails a command at once; a connected Redis that does not answer fails it
+  after 1 second. The timeout covers the API's own event loop as well: under a burst the loop
+  stalled for up to 136 ms, and the earlier 250 ms dropped replies Redis had already sent. If
+  Redis does not answer, the limit cannot be checked
   across instances, so it fails closed: a new hold request gets 503 `SERVICE_UNAVAILABLE`. A
   keyed request is treated as in the "Over the limit" column, except that the answer is 503
   instead of 429: an exact repeat is still replayed, because it changes nothing.
